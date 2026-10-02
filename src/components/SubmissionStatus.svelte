@@ -45,7 +45,7 @@ import type { Application, Proposal } from "../lib/types";
   <div class="grid gap-4 md:grid-cols-2">
     {#each visible as item}
       <article class="card space-y-4">
-        <div class="flex items-start justify-between gap-3"><div><h3 class="font-bold text-lg">{item.proposal_name || "Proposal lama"}</h3><p class="text-sm muted">{item.entity_name}</p></div><span class="rounded-full px-3 py-1 text-xs font-bold whitespace-nowrap {item.status === 'approved' ? 'bg-emerald-100 text-emerald-800' : item.status === 'rejected' ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-900'}">{labels[item.status] || item.status}</span></div>
+        <div class="flex items-start justify-between gap-3"><div><h3 class="font-bold text-lg">{item.proposal_name || "Proposal lama"}</h3><p class="text-sm muted">{item.entity_name}</p></div><span class="rounded-full px-3 py-1 text-xs font-bold whitespace-nowrap {item.status === 'approved' ? 'bg-green-50 text-status-success' : item.status === 'rejected' ? 'bg-red-50 text-status-error' : 'bg-amber-50 text-status-pending'}">{labels[item.status] || item.status}</span></div>
         <div class="grid grid-cols-2 gap-3 text-sm"><div><p class="muted">Dibuat</p><p class="font-medium">{item.created_at ? dateTime(item.created_at) : "—"}</p></div><div><p class="muted">Revisi</p><p class="font-medium">{item.revision_no}</p></div></div>
         {#if item.realized_amount_idr != null}<p class="text-sm">Realisasi: <strong>{money(item.realized_amount_idr)}</strong></p>{/if}
         <button class="btn btn-secondary tap w-full" onclick={() => open(item.id)}>Lihat detail dan progres</button>

@@ -361,7 +361,7 @@
 {:else}
   <div class="min-h-screen pb-20 md:pb-0 md:flex">
     <aside
-      class="hidden md:flex md:w-60 md:h-dvh md:sticky md:top-0 md:shrink-0 md:overflow-y-auto md:flex-col bg-brand-100 text-brand-950 p-5 gap-2 border-r border-brand-200"
+      class="hidden md:flex md:w-60 md:h-dvh md:sticky md:top-0 md:shrink-0 md:overflow-y-auto md:flex-col bg-brand-950 text-white p-5 gap-2 border-r border-brand-800"
     >
       <div class="flex items-center gap-3 mb-5">
         <img src="/icon.svg" alt="" class="w-9 h-9" />
@@ -369,12 +369,12 @@
       </div>
       {#each me.role === "admin" ? adminTabs : userTabs as item}<button
           class="text-left tap rounded-lg px-3 flex items-center gap-3 {tab === item
-            ? 'bg-white shadow-sm'
-            : ''}"
+            ? 'bg-brand-700 text-white shadow-sm border-l-[3px] border-accent'
+            : 'text-brand-200 hover:bg-brand-800'}"
           onclick={() => selectTab(item)}
           ><NavIcon name={item} />{navigation[item]}</button
         >{/each}
-      <div class="mt-auto text-sm border-t border-brand-200 pt-4">{#if me.role === "admin"}<button type="button" class="text-left w-full rounded-lg p-2 hover:bg-white" onclick={() => selectTab("account")} aria-label="Buka akun admin"><span class="inline-block rounded-full bg-white px-2 py-0.5 text-xs font-bold mb-2">Admin Utama</span><p class="font-semibold break-words">{me.name}</p><p class="text-brand-800 break-all">{me.email}</p></button>{:else}<span class="inline-block rounded-full bg-white px-2 py-0.5 text-xs font-bold mb-2">Akun Pengguna</span><p class="font-semibold break-words">{me.name}</p><p class="text-brand-800 break-all">{me.email}</p>{/if}</div>
+      <div class="mt-auto text-sm border-t border-brand-700 pt-4">{#if me.role === "admin"}<button type="button" class="text-left w-full rounded-lg p-2 hover:bg-brand-800" onclick={() => selectTab("account")} aria-label="Buka akun admin"><span class="inline-block rounded-full bg-brand-700 px-2 py-0.5 text-xs font-bold mb-2">Admin Utama</span><p class="font-semibold break-words">{me.name}</p><p class="text-brand-200 break-all">{me.email}</p></button>{:else}<span class="inline-block rounded-full bg-brand-700 px-2 py-0.5 text-xs font-bold mb-2">Akun Pengguna</span><p class="font-semibold break-words">{me.name}</p><p class="text-brand-200 break-all">{me.email}</p>{/if}</div>
       <button class="text-left tap" onclick={logout}>Keluar</button>
     </aside>
     <div class="flex-1 min-w-0">
@@ -430,11 +430,12 @@
       class="fixed md:hidden bottom-0 inset-x-0 bg-white border-t border-brand-100 grid {me.role === 'admin' ? 'grid-cols-5' : 'grid-cols-3'} z-20"
     >
       {#each me.role === "admin" ? adminTabs : userTabs as item}<button
-          class="tap min-w-0 text-xs py-2 flex flex-col items-center justify-center gap-1 {tab === item
-            ? 'text-brand-700 font-bold'
-            : 'text-slate-600'}"
+          class="tap relative min-w-0 text-xs py-2 flex flex-col items-center justify-center gap-1 {tab === item
+            ? 'bg-brand-50 text-brand-950 font-bold'
+            : 'text-slate-600 hover:bg-brand-50'}"
+          aria-current={tab === item ? "page" : undefined}
           onclick={() => selectTab(item)}
-          ><NavIcon name={item} /><span>{navigation[item]}</span></button
+          >{#if tab === item}<span class="absolute inset-x-3 top-0 h-1 rounded-b-full bg-accent" aria-hidden="true"></span>{/if}<NavIcon name={item} /><span>{navigation[item]}</span></button
         >{/each}
     </nav>
   </div>

@@ -102,7 +102,7 @@
         {@const nextStageReached = index === 0 ? !!selected.events?.some((item) => item.kind === "submitted") : index < 4 ? !!selected.followUps?.find((item) => item.stage === index) || finished : index === 4 ? !!selected.events?.some((item) => ["approved", "rejected"].includes(item.kind)) : !!selected.realizations?.length}
         {@const progressColor = selected.status === "rejected" ? "red" : selected.status === "approved" ? "green" : "brand"}
         <li class="flex gap-3 min-h-20">
-          <div class="flex flex-col items-center" aria-hidden="true"><span class="grid place-items-center w-8 h-8 shrink-0 rounded-full border-2 font-bold {reached ? progressColor === 'red' ? 'border-red-600 bg-red-600 text-white' : progressColor === 'green' ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-brand-700 bg-brand-700 text-white' : 'border-slate-300 bg-white text-slate-400'}">{skipped ? "–" : reached ? "✓" : index + 1}</span>{#if index < 6}<span class="w-0.5 grow my-1 {nextStageReached ? progressColor === 'red' ? 'bg-red-500' : progressColor === 'green' ? 'bg-emerald-500' : 'bg-brand-600' : 'bg-slate-200'}"></span>{/if}</div>
+          <div class="flex flex-col items-center" aria-hidden="true"><span class="grid place-items-center w-8 h-8 shrink-0 rounded-full border-2 font-bold {reached ? progressColor === 'red' ? 'border-status-error bg-status-error text-white' : progressColor === 'green' ? 'border-status-success bg-status-success text-white' : 'border-brand-700 bg-brand-700 text-white' : 'border-slate-300 bg-white text-slate-400'}">{skipped ? "–" : reached ? "✓" : index + 1}</span>{#if index < 6}<span class="w-0.5 grow my-1 {nextStageReached ? progressColor === 'red' ? 'bg-status-error' : progressColor === 'green' ? 'bg-status-success' : 'bg-brand-600' : 'bg-slate-200'}"></span>{/if}</div>
           <div class="pb-5"><p class="font-semibold {reached ? 'text-brand-950' : 'text-slate-400'}">{stage === "draft" ? "Draf dibuat" : stage === "submitted" ? "Pengajuan dikirim" : stage.startsWith("follow_up_") ? `Follow up ${stage.slice(-1)}` : stage === "decision" ? "Keputusan" : "Realisasi"}</p>
             {#if stage === "draft"}<p class="text-xs muted">{selected.created_at ? dateTime(selected.created_at) : "Dibuat"}</p>
             {:else if event}<p class="text-sm muted">{event.kind === "approved" ? "Disetujui" : event.kind === "rejected" ? "Ditolak" : event.kind === "revision_requested" ? "Perlu revisi" : event.note}</p><time class="text-xs muted">{dateTime(event.created_at)}</time>
@@ -165,7 +165,7 @@
       ><label class="field"
         >Alasan / catatan<textarea bind:value={reason} rows="3"
         ></textarea></label
-      >{#if selected.followUps?.at(-1)?.status !== "approved"}<p class="rounded-lg bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900">Terima bukti Follow up terakhir sebelum menyetujui pengajuan.</p>{/if}<button
+      >{#if selected.followUps?.at(-1)?.status !== "approved"}<p class="rounded-lg bg-amber-50 border border-amber-200 p-3 text-sm text-status-pending">Terima bukti Follow up terakhir sebelum menyetujui pengajuan.</p>{/if}<button
         class="btn tap"
         disabled={busy || (decision === "approved" && selected.followUps?.at(-1)?.status !== "approved")}
         onclick={() => action("/decision", { decision, reason })}

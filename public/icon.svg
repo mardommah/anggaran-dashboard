@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" role="img" aria-label="Logo SmartPro">
-  <defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#CC6F00"/><stop offset="1" stop-color="#4D2A00"/></linearGradient></defs>
+  <defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#345674"/><stop offset="1" stop-color="#14283D"/></linearGradient></defs>
   <rect width="192" height="192" rx="42" fill="url(#g)"/>
-  <circle cx="96" cy="96" r="59" fill="none" stroke="#F9E6A8" stroke-width="3" opacity=".45"/>
+  <circle cx="96" cy="96" r="59" fill="none" stroke="#D1DCE8" stroke-width="3" opacity=".45"/>
   <path d="M53 113V74c0-7 6-13 13-13h60c7 0 13 6 13 13v44" fill="none" stroke="white" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M70 93h21m-21 20h26" stroke="white" stroke-width="9" stroke-linecap="round"/>
-  <circle cx="130" cy="116" r="24" fill="#F2A900"/>
-  <path d="m119 116 8 8 15-17" fill="none" stroke="#4D2A00" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="130" cy="116" r="24" fill="#D9A441"/>
+  <path d="m119 116 8 8 15-17" fill="none" stroke="#243B53" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
