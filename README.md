@@ -23,7 +23,7 @@ Jangan beri awalan `VITE_` pada kredensial: variabel berawalan itu dapat masuk k
 
 ## Cloudflare
 
-Ikuti [panduan production](docs/PRODUCTION.md) untuk membuat D1/R2, mengisi ID binding, migrasi remote, deploy, menyimpan secret lewat Wrangler, dan membuat admin pertama. Perintah remote belum dijalankan karena akun dan resource Cloudflare belum tersedia di workspace.
+Alamat Pages: <https://my-proposal-dob.pages.dev>. Cloudflare menambahkan akhiran `-dob` saat proyek `my-proposal` dibuat; alamat `my-proposal.pages.dev` tidak tersedia. Pages menyajikan frontend dan meneruskan `/api/*` lewat service binding ke Worker `anggaran-dashboard`, yang mengakses D1, R2, dan Images. Deploy ulang Pages dengan `bun run deploy:pages`; deploy API dengan `make deploy CLOUDFLARE_ENV=production`. Ikuti [panduan production](docs/PRODUCTION.md) untuk menyiapkan ulang resource dan admin pada akun atau lingkungan lain.
 
 ## Dokumen
 

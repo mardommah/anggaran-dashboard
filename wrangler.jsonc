@@ -3,7 +3,7 @@
   "main": "worker/index.ts",
   "compatibility_date": "2026-10-02",
   "assets": { "directory": "./dist", "binding": "ASSETS", "not_found_handling": "single-page-application" },
-  "d1_databases": [{ "binding": "DB", "database_name": "anggaran-dashboard", "database_id": "REPLACE_WITH_D1_DATABASE_ID" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "anggaran-dashboard", "database_id": "3b7b6355-6b03-4851-834d-72dd5d160e18" }],
   "r2_buckets": [{ "binding": "UPLOADS", "bucket_name": "anggaran-uploads" }],
   "images": { "binding": "IMAGES" },
   "observability": { "enabled": true }

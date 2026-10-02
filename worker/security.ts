@@ -26,13 +26,13 @@ export async function passwordHash(
     {
       name: "PBKDF2",
       salt: new TextEncoder().encode(salt),
-      iterations: 310000,
+      iterations: 100000,
       hash: "SHA-256",
     },
     key,
     256,
   );
-  return `pbkdf2:310000:${salt}:${hex(new Uint8Array(bits))}`;
+  return `pbkdf2:100000:${salt}:${hex(new Uint8Array(bits))}`;
 }
 export async function verifyPassword(password: string, saved: string) {
   const parts = saved.split(":");

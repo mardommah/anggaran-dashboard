@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { money } from "./format";
-  import type { DashboardData } from "./types";
+  import { money } from "../lib/format";
+  import type { DashboardData } from "../lib/types";
   export let dashboard: DashboardData;
   const percent = (n: number, d: number) =>
     d ? Math.round((n / d) * 100) + "%" : "—";
