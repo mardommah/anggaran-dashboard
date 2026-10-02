@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" role="img" aria-label="Logo My-Anggaran">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" role="img" aria-label="Logo SmartPro">
   <defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#CC6F00"/><stop offset="1" stop-color="#4D2A00"/></linearGradient></defs>
   <rect width="192" height="192" rx="42" fill="url(#g)"/>
   <circle cx="96" cy="96" r="59" fill="none" stroke="#F9E6A8" stroke-width="3" opacity=".45"/>

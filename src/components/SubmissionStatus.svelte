@@ -26,10 +26,10 @@ import type { Application, Proposal } from "../lib/types";
 </script>
 
 <section class="space-y-5">
-  <div class="rounded-2xl bg-gradient-to-r from-brand-950 to-brand-700 text-white p-6 sm:p-8">
-    <p class="text-xs font-bold uppercase tracking-[.16em] text-brand-100">Pengajuan saya</p>
+  <div class="rounded-2xl border border-brand-200 bg-gradient-to-r from-brand-50 to-brand-100 text-brand-950 p-6 sm:p-8">
+    <p class="text-xs font-bold uppercase tracking-[.16em] text-brand-800">Pengajuan saya</p>
     <h2 class="text-2xl font-bold mt-2">Status proposal</h2>
-    <p class="text-brand-100 mt-2">Lihat progres dan keputusan setiap pengajuan Anda.</p>
+    <p class="text-brand-800 mt-2">Lihat progres dan keputusan setiap pengajuan Anda.</p>
   </div>
   {#if selectedProposal}
     <div class="card flex flex-wrap items-center justify-between gap-4">

@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 96" role="img" aria-label="My-Anggaran">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 96" role="img" aria-label="SmartPro">
   <rect width="92" height="92" y="2" rx="21" fill="#4D2A00"/>
   <path d="M25 57V36c0-4 3-7 7-7h30c4 0 7 3 7 7v24M34 46h12m-12 13h15" fill="none" stroke="white" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
   <circle cx="68" cy="60" r="13" fill="#F2A900"/><path d="m62 60 4 4 8-9" fill="none" stroke="#4D2A00" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="111" y="62" fill="#4D2A00" font-family="Arial, sans-serif" font-size="48" font-weight="700" letter-spacing="-2">My-Anggaran</text>
+  <text x="111" y="62" fill="#4D2A00" font-family="Arial, sans-serif" font-size="48" font-weight="700" letter-spacing="-2">SmartPro</text>
 </svg>

@@ -1,4 +1,5 @@
 import type { D1Database, R2Bucket, Fetcher, ImagesBinding } from "@cloudflare/workers-types";
+import type { Hono } from "hono";
 
 export type Env = {
   DB: D1Database;
@@ -14,3 +15,4 @@ export type User = {
   role: "admin" | "user";
 };
 export type Vars = { user: User };
+export type WorkerApp = Hono<{ Bindings: Env; Variables: Vars }>;

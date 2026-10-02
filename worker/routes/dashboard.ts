@@ -1,0 +1,43 @@
+import type { WorkerApp } from "../types";
+import { admin } from "../common";
+export function registerDashboard(app: WorkerApp) {
+app.get("/api/dashboard", async (c) => {
+  if (!admin(c.get("user"))) return c.json({ error: "Terlarang" }, 403);
+  const totals = await c.env.DB.prepare(
+    `SELECT
+    (SELECT COALESCE(SUM(amount_idr),0) FROM realizations) AS total_idr,
+    (SELECT COUNT(DISTINCT entity_id) FROM applications WHERE proposal_received_at IS NOT NULL) AS proposals,
+    (SELECT COUNT(*) FROM entities WHERE id NOT IN (SELECT entity_id FROM applications WHERE proposal_received_at IS NOT NULL)) AS pending,
+    (SELECT COUNT(DISTINCT a.entity_id) FROM applications a JOIN realizations r ON r.application_id=a.id WHERE r.amount_idr>0) AS donors`,
+  ).first();
+  const followUps = (
+    await c.env.DB.prepare(
+      "SELECT stage,COUNT(DISTINCT a.entity_id) AS count FROM follow_ups f JOIN applications a ON a.id=f.application_id GROUP BY stage",
+    ).all()
+  ).results;
+  const [donors, proposals, pending, followUpLists] = await Promise.all([
+    c.env.DB.prepare(
+      "SELECT e.id,e.name,SUM(r.amount_idr) AS amount_idr FROM entities e JOIN applications a ON a.entity_id=e.id JOIN realizations r ON r.application_id=a.id GROUP BY e.id,e.name HAVING SUM(r.amount_idr)>0 ORDER BY amount_idr DESC",
+    ).all(),
+    c.env.DB.prepare(
+      "SELECT DISTINCT e.id,e.name FROM entities e JOIN applications a ON a.entity_id=e.id WHERE a.proposal_received_at IS NOT NULL ORDER BY e.name",
+    ).all(),
+    c.env.DB.prepare(
+      "SELECT e.id,e.name FROM entities e WHERE e.id NOT IN (SELECT entity_id FROM applications WHERE proposal_received_at IS NOT NULL) ORDER BY e.name",
+    ).all(),
+    c.env.DB.prepare(
+      "SELECT DISTINCT f.stage,e.id,e.name FROM follow_ups f JOIN applications a ON a.id=f.application_id JOIN entities e ON e.id=a.entity_id ORDER BY f.stage,e.name",
+    ).all(),
+  ]);
+  return c.json({
+    ...totals,
+    followUps,
+    lists: {
+      donors: donors.results,
+      proposals: proposals.results,
+      pending: pending.results,
+      followUps: followUpLists.results,
+    },
+  });
+});
+}

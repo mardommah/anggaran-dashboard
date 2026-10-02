@@ -14,7 +14,7 @@
     }}
   >
     <div>
-      <img src="/logo.svg" alt="My-Anggaran" class="w-48 h-auto mb-5" />
+      <img src="/logo.svg" alt="SmartPro" class="w-48 h-auto mb-5" />
       <h1 class="text-2xl font-bold mt-1">Masuk</h1>
       <p class="muted mt-1">
         Kelola proposal dan anggaran dalam satu tempat.

@@ -44,6 +44,8 @@ async function saveProfile(call: ReturnType<typeof harness>['call'], cookie: str
   expect((await call('/api/me','PATCH',{name,email,pic_phone:'081234567890',position:'PIC',organization_name:name},cookie)).status).toBe(200);
   return (await call('/api/me','GET',undefined,cookie)).result!.entity_id as string;
 }
+const nextDay = () => new Date(Date.now() + 8 * 60 * 60 * 1000 + 86400000).toISOString().slice(0, 10);
+const previousDay = () => new Date(Date.now() + 8 * 60 * 60 * 1000 - 86400000).toISOString().slice(0, 10);
 
 test('alur lengkap: admin, akses, revisi, bukti, realisasi, dashboard', async () => {
   const {call,sqlite}=harness();
@@ -63,6 +65,7 @@ test('alur lengkap: admin, akses, revisi, bukti, realisasi, dashboard', async ()
   expect((await call('/api/applications/'+id+'/submit','POST',undefined,user)).status).toBe(400);
   const fakeImage=new File([new Uint8Array([255,216,255,...Array(20).fill(0)])],'bukti.jpg',{type:'image/jpeg'});
   const form=new FormData();form.append('file',fakeImage);
+  const proof=new FormData();proof.append('file',fakeImage);
   expect((await call('/api/applications/'+id+'/attachments','POST',form,user,{'x-attachment-purpose':'proposal'})).status).toBe(201);
   expect((await call('/api/applications/'+id+'/submit','POST',undefined,user)).status).toBe(200);
   expect((await call('/api/applications/'+id+'/submit','POST',undefined,user)).status).toBe(409);
@@ -74,20 +77,20 @@ test('alur lengkap: admin, akses, revisi, bukti, realisasi, dashboard', async ()
   expect((await call('/api/applications/'+id+'/attachments','POST',revision,user,{'x-attachment-purpose':'revisi'})).status).toBe(201);
   expect((await call('/api/applications/'+id+'/resubmit','POST',undefined,user)).status).toBe(200);
   expect((await call('/api/applications/'+id+'/decision','POST',{decision:'approved',reason:''},admin)).status).toBe(409);
-  expect((await call('/api/applications/'+id+'/follow-ups','POST',{stage:1,occurred_at:'2026-10-02',note:'Dihubungi'},admin)).status).toBe(201);
+  expect((await call('/api/applications/'+id+'/follow-ups','POST',{occurred_at:'2026-10-02',note:'Dihubungi',due_on:nextDay()},admin)).status).toBe(201);
+  expect((await call('/api/applications/'+id+'/attachments','POST',proof, user, {'x-attachment-purpose':'follow_up_1'})).status).toBe(201);
+  expect((await call('/api/applications/'+id+'/follow-ups/1/review','POST',{decision:'approved'},admin)).status).toBe(200);
   expect((await call('/api/applications/'+id+'/decision','POST',{decision:'approved',reason:''},admin)).status).toBe(200);
   expect((await call('/api/applications/'+id+'/realizations','POST',{amount_idr:1000000,occurred_at:'2026-10-02'},admin)).status).toBe(400);
-  const proof=new FormData();proof.append('file',fakeImage);
   expect((await call('/api/applications/'+id+'/attachments','POST',proof,admin,{'x-attachment-purpose':'realisasi'})).status).toBe(201);
   expect((await call('/api/applications/'+id+'/realizations','POST',{amount_idr:1000000,occurred_at:'2026-10-02'},admin)).status).toBe(201);
   const listed=(await call('/api/applications','GET',undefined,admin)).result as unknown as Array<{id:string;realized_amount_idr:number|null}>;
   expect(listed.find((item)=>item.id===id)?.realized_amount_idr).toBe(1000000);
   expect((await call('/api/applications/'+id+'/realizations','POST',{amount_idr:1000000,occurred_at:'2026-10-02'},admin)).status).toBe(409);
-  expect((await call('/api/applications/'+id+'/follow-ups','POST',{stage:2,occurred_at:'2026-10-02',note:'Melompat'},admin)).status).toBe(409);
-  expect((await call('/api/applications/'+id+'/follow-ups','POST',{stage:1,occurred_at:'2026-10-02',note:'Ulang'},admin)).status).toBe(409);
+  expect((await call('/api/applications/'+id+'/follow-ups','POST',{occurred_at:'2026-10-02',note:'Ulang',due_on:nextDay()},admin)).status).toBe(409);
   const detail=(await call('/api/applications/'+id,'GET',undefined,user)).result!;
   expect(detail.events.map((x:{kind:string})=>x.kind)).toEqual(['submitted','revision_requested','submitted','approved']);
-  expect(detail.attachments).toHaveLength(3);
+  expect(detail.attachments).toHaveLength(4);
   const dashboard=(await call('/api/dashboard','GET',undefined,admin)).result!;
   expect(dashboard.total_idr).toBe(1000000);
   expect(dashboard.proposals).toBe(1);
@@ -174,9 +177,55 @@ test('satu pengajuan terbuka per pengguna dan proposal', async () => {
   expect((await call('/api/applications/'+first+'/submit','POST',undefined,user)).status).toBe(200);
   expect((await call('/api/applications','POST',data,user)).status).toBe(409);
   expect((await call('/api/applications/'+first+'/decision','POST',{decision:'approved',reason:''},admin)).status).toBe(409);
-  expect((await call('/api/applications/'+first+'/follow-ups','POST',{stage:1,occurred_at:'2026-10-02',note:'Tinjau awal'},admin)).status).toBe(201);
+  expect((await call('/api/applications/'+first+'/follow-ups','POST',{occurred_at:'2026-10-02',note:'Tinjau awal',due_on:nextDay()},admin)).status).toBe(201);
+  expect((await call('/api/applications/'+first+'/attachments','POST',proof,user,{'x-attachment-purpose':'follow_up_1'})).status).toBe(201);
+  expect((await call('/api/applications/'+first+'/follow-ups/1/review','POST',{decision:'approved'},admin)).status).toBe(200);
   expect((await call('/api/applications/'+first+'/decision','POST',{decision:'approved',reason:''},admin)).status).toBe(200);
   expect((await call('/api/applications','POST',data,user)).status).toBe(201);
+});
+
+test('bukti follow up ditolak berlanjut sampai tahap 3 lalu pengajuan gagal', async () => {
+  const {call,sqlite}=harness();
+  await call('/api/setup','POST',{email:'admin@example.test',name:'Admin',password:'Abcdef1!'},'',{'x-setup-key':'setup-test'});
+  const admin=(await call('/api/login','POST',{email:'admin@example.test',password:'Abcdef1!'})).cookie;
+  await call('/api/users','POST',{name:'User',email:'user@example.test',password:'Abcdef1!'},admin);
+  const user=(await call('/api/login','POST',{email:'user@example.test',password:'Abcdef1!'})).cookie;
+  const entity=await saveProfile(call,user,'Instansi','user@example.test');
+  const proposal=(await call('/api/proposals','POST',{name:'Program',status:'active'},admin)).result!.id;
+  const id=(await call('/api/applications','POST',{entity_id:entity,proposal_id:proposal,proposal_received_at:'2026-10-02'},user)).result!.id;
+  const path='/api/applications/'+id;
+  const proof=new FormData();proof.append('file',new File([new Uint8Array([255,216,255,...Array(20).fill(0)])],'bukti.jpg',{type:'image/jpeg'}));
+  expect((await call(path+'/attachments','POST',proof,user)).status).toBe(201);
+  expect((await call(path+'/submit','POST',undefined,user)).status).toBe(200);
+  expect((await call(path+'/follow-ups','POST',{occurred_at:'2026-10-02',note:'Tahap awal',due_on:nextDay()},admin)).status).toBe(201);
+  expect((await call(path+'/follow-ups/1/review','POST',{decision:'approved'},admin)).status).toBe(400);
+  expect((await call(path+'/attachments','POST',proof,user,{'x-attachment-purpose':'follow_up_1'})).status).toBe(201);
+  expect((await call(path+'/follow-ups/1/review','POST',{decision:'rejected',note:'Perbaiki',next_due_on:nextDay()},admin)).status).toBe(200);
+  expect((await call(path+'/decision','POST',{decision:'approved',reason:''},admin)).status).toBe(409);
+  let detail=(await call(path,'GET',undefined,user)).result!;
+  expect(detail.followUps.map((item:{stage:number;status:string})=>[item.stage,item.status])).toEqual([[1,'rejected'],[2,'pending']]);
+  sqlite.query('UPDATE follow_ups SET due_on=? WHERE application_id=? AND stage=2').run(previousDay(),id);
+  expect((await call(path+'/attachments','POST',proof,user,{'x-attachment-purpose':'follow_up_2'})).status).toBe(409);
+  expect((await call(path+'/follow-ups/2','PATCH',{due_on:nextDay()},admin)).status).toBe(200);
+  expect((await call(path+'/attachments','POST',proof,user,{'x-attachment-purpose':'follow_up_2'})).status).toBe(201);
+  expect((await call(path+'/follow-ups/2/review','POST',{decision:'rejected',note:'Masih kurang',next_due_on:nextDay()},admin)).status).toBe(200);
+  expect((await call(path+'/attachments','POST',proof,user,{'x-attachment-purpose':'follow_up_3'})).status).toBe(201);
+  expect((await call(path+'/follow-ups/3/review','POST',{decision:'rejected',note:'Gagal tiga kali'},admin)).status).toBe(200);
+  detail=(await call(path,'GET',undefined,user)).result!;
+  expect(detail.status).toBe('rejected');
+  expect(detail.followUps[2].status).toBe('rejected');
+  expect(detail.events.at(-1).kind).toBe('rejected');
+  const retry=(await call('/api/applications','POST',{entity_id:entity,proposal_id:proposal,proposal_received_at:'2026-10-02'},user));
+  expect(retry.status).toBe(201);
+  const retryPath='/api/applications/'+retry.result!.id;
+  expect((await call(retryPath+'/attachments','POST',proof,user)).status).toBe(201);
+  expect((await call(retryPath+'/submit','POST',undefined,user)).status).toBe(200);
+  expect((await call(retryPath+'/follow-ups','POST',{occurred_at:'2026-10-02',note:'Tahap awal',due_on:nextDay()},admin)).status).toBe(201);
+  expect((await call(retryPath+'/attachments','POST',proof,user,{'x-attachment-purpose':'follow_up_1'})).status).toBe(201);
+  expect((await call(retryPath+'/follow-ups/1/review','POST',{decision:'rejected',note:'Ulang',next_due_on:nextDay()},admin)).status).toBe(200);
+  expect((await call(retryPath+'/attachments','POST',proof,user,{'x-attachment-purpose':'follow_up_2'})).status).toBe(201);
+  expect((await call(retryPath+'/follow-ups/2/review','POST',{decision:'approved'},admin)).status).toBe(200);
+  expect((await call(retryPath+'/decision','POST',{decision:'approved',reason:''},admin)).status).toBe(200);
 });
 
 test('profil pengguna membatasi instansi pengajuan dan menyimpan perubahan', async () => {
@@ -235,15 +284,15 @@ test('pengajuan: metadata, follow up, keputusan, realisasi uang, jasa, barang', 
     const id=(await call('/api/applications','POST',{entity_id:entity,proposal_id:proposal,proposal_received_at:'2026-10-02'},user)).result!.id;
     const path='/api/applications/'+id;
     expect((await call(path,'GET',undefined,user)).result!.proposal_received_at).toBe('2026-10-02');
-    expect((await call(path+'/follow-ups','POST',{stage:1,occurred_at:'2026-10-02',note:'Kontak awal'},admin)).status).toBe(409);
+    expect((await call(path+'/follow-ups','POST',{occurred_at:'2026-10-02',note:'Kontak awal',due_on:nextDay()},admin)).status).toBe(409);
     expect((await call(path+'/attachments','POST',proof,user)).status).toBe(201);
     expect((await call(path+'/submit','POST',undefined,user)).status).toBe(200);
     expect((await call(path+'/attachments','POST',proof,user,{'x-attachment-purpose':'follow_up_1'})).status).toBe(409);
-    expect((await call(path+'/follow-ups','POST',{stage:2,occurred_at:'2026-10-02',note:'Tinjau'},admin)).status).toBe(409);
-    expect((await call(path+'/follow-ups','POST',{stage:1,occurred_at:'2026-10-02',note:'Kontak awal'},admin)).status).toBe(201);
+    expect((await call(path+'/decision','POST',{decision:'approved',reason:''},admin)).status).toBe(409);
+    expect((await call(path+'/follow-ups','POST',{occurred_at:'2026-10-02',note:'Kontak awal',due_on:nextDay()},admin)).status).toBe(201);
     expect((await call(path+'/attachments','POST',proof,user,{'x-attachment-purpose':'follow_up_1'})).status).toBe(201);
     expect((await call(path,'GET',undefined,user)).result!.attachments.some((attachment:{purpose:string})=>attachment.purpose==='follow_up_1')).toBe(true);
-    expect((await call(path+'/follow-ups','POST',{stage:2,occurred_at:'2026-10-03',note:'Tinjau'},admin)).status).toBe(201);
+    expect((await call(path+'/follow-ups/1/review','POST',{decision:'approved'},admin)).status).toBe(200);
     expect((await call(path+'/decision','POST',{decision:'approved',reason:''},user)).status).toBe(403);
     expect((await call(path+'/decision','POST',{decision:'approved',reason:''},admin)).status).toBe(200);
     expect((await call(path+'/attachments','POST',proof,user,{'x-attachment-purpose':'realisasi'})).status).toBe(201);

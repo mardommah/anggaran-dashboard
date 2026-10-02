@@ -1,4 +1,4 @@
-# My-Anggaran
+# SmartPro
 
 Aplikasi mobile first untuk katalog proposal dan pengajuan, dengan dashboard admin utama, admin user, revisi berkas, timeline, tiga tahap follow up, realisasi, serta PWA. Admin utama membuat proposal aktif, tutup, atau terjadwal; pengguna memilih proposal aktif saat membuat pengajuan. Berdasarkan `/home/mardommah/Downloads/Rencana Aplikasi yang Masuk.xlsx`.
 

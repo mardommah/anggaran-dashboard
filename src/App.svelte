@@ -6,6 +6,7 @@
   import Users from "./components/Users.svelte";
   import Login from "./components/Login.svelte";
   import Profile from "./components/Profile.svelte";
+  import AdminAccount from "./components/AdminAccount.svelte";
   import SubmissionStatus from "./components/SubmissionStatus.svelte";
   import NavIcon from "./components/NavIcon.svelte";
   import { compress } from "./lib/image";
@@ -31,6 +32,7 @@
     users: "Pengguna",
     profile: "Profil",
     status: "Status Pengajuan",
+    account: "Akun Admin",
   } as const;
   type Tab = keyof typeof navigation;
   const adminTabs: Tab[] = ["dashboard", "proposals", "applications", "entities", "users"];
@@ -54,7 +56,6 @@
     openCreate = false,
     decision = "approved",
     reason = "",
-    followStage = 1,
     followDate = "",
     followNote = "",
     amount = "",
@@ -215,11 +216,11 @@
     });
     input.value = "";
   }
-  async function action(path: string, data?: unknown) {
+  async function action(path: string, data?: unknown, method = "POST") {
     if (!selected) return;
     await act(async () => {
       await api("/applications/" + selected!.id + path, {
-        method: "POST",
+        method,
         body: data ? body(data) : undefined,
       });
       await refresh();
@@ -325,10 +326,23 @@
       message = "Profil tersimpan";
     });
   }
+  async function changeAdminPassword(current: string, newPassword: string) {
+    await act(async () => {
+      await api("/change-password", { method: "POST", body: body({ current, password: newPassword }) });
+      me = null;
+      selected = null;
+      entities = [];
+      proposals = [];
+      applications = [];
+      dashboard = null;
+      users = [];
+      message = "Kata sandi berhasil diganti. Masuk kembali dengan kata sandi baru.";
+    });
+  }
 </script>
 
 <svelte:head
-  ><title>My-Anggaran</title><meta
+  ><title>SmartPro</title><meta
     name="description"
     content="Kelola proposal, revisi, dan realisasi anggaran"
   /></svelte:head
@@ -347,20 +361,20 @@
 {:else}
   <div class="min-h-screen pb-20 md:pb-0 md:flex">
     <aside
-      class="hidden md:flex md:w-60 md:h-dvh md:sticky md:top-0 md:shrink-0 md:overflow-y-auto md:flex-col bg-brand-950 text-white p-5 gap-2"
+      class="hidden md:flex md:w-60 md:h-dvh md:sticky md:top-0 md:shrink-0 md:overflow-y-auto md:flex-col bg-brand-100 text-brand-950 p-5 gap-2 border-r border-brand-200"
     >
       <div class="flex items-center gap-3 mb-5">
         <img src="/icon.svg" alt="" class="w-9 h-9" />
-        <h1 class="font-bold text-xl">My-Anggaran</h1>
+        <h1 class="font-bold text-xl">SmartPro</h1>
       </div>
       {#each me.role === "admin" ? adminTabs : userTabs as item}<button
           class="text-left tap rounded-lg px-3 flex items-center gap-3 {tab === item
-            ? 'bg-brand-700'
+            ? 'bg-white shadow-sm'
             : ''}"
           onclick={() => selectTab(item)}
           ><NavIcon name={item} />{navigation[item]}</button
         >{/each}
-      <div class="mt-auto text-sm border-t border-brand-800 pt-4"><span class="inline-block rounded-full bg-brand-700 px-2 py-0.5 text-xs font-bold mb-2">{me.role === "admin" ? "Admin Utama" : "Akun Pengguna"}</span><p class="font-semibold break-words">{me.name}</p><p class="text-brand-200 break-all">{me.email}</p></div>
+      <div class="mt-auto text-sm border-t border-brand-200 pt-4">{#if me.role === "admin"}<button type="button" class="text-left w-full rounded-lg p-2 hover:bg-white" onclick={() => selectTab("account")} aria-label="Buka akun admin"><span class="inline-block rounded-full bg-white px-2 py-0.5 text-xs font-bold mb-2">Admin Utama</span><p class="font-semibold break-words">{me.name}</p><p class="text-brand-800 break-all">{me.email}</p></button>{:else}<span class="inline-block rounded-full bg-white px-2 py-0.5 text-xs font-bold mb-2">Akun Pengguna</span><p class="font-semibold break-words">{me.name}</p><p class="text-brand-800 break-all">{me.email}</p>{/if}</div>
       <button class="text-left tap" onclick={logout}>Keluar</button>
     </aside>
     <div class="flex-1 min-w-0">
@@ -368,16 +382,16 @@
         class="bg-white border-b border-brand-100 p-4 md:px-8 flex items-center justify-between"
       >
         <div>
-          <p class="text-xs font-bold tracking-wide text-brand-700">MY-ANGGARAN</p>
+          <p class="text-xs font-bold tracking-wide text-brand-700">SMARTPRO</p>
           <h1 class="font-bold text-xl">
             {navigation[tab]}
           </h1>
         </div>
         <div class="flex items-center gap-2 sm:gap-3">
           {#if me.role === "user"}<button type="button" class="flex items-center gap-2 rounded-xl border border-brand-200 bg-brand-50 px-2 sm:px-3 py-1.5 text-left hover:bg-brand-100" onclick={() => selectTab("profile")} aria-label="Buka profil pengguna">
-            <span class="grid place-items-center size-9 rounded-full bg-brand-700 text-white font-bold">{me.name.slice(0, 1).toUpperCase()}</span>
+            <span class="grid place-items-center size-9 rounded-full bg-brand-200 text-brand-950 font-bold">{me.name.slice(0, 1).toUpperCase()}</span>
             <span><span class="block max-w-24 sm:max-w-40 truncate text-sm font-semibold leading-tight">{me.name}</span><span class="block text-[10px] sm:text-[11px] font-bold text-brand-700 uppercase tracking-wide">Akun Pengguna</span></span>
-          </button>{:else}<div class="text-right"><p class="text-sm font-semibold">{me.name}</p><span class="inline-block rounded-full bg-brand-100 px-2 py-0.5 text-[11px] font-bold text-brand-800">Admin Utama</span></div>{/if}
+          </button>{:else}<button type="button" class="text-right rounded-lg px-2 py-1 hover:bg-brand-50" onclick={() => selectTab("account")} aria-label="Buka akun admin"><p class="text-sm font-semibold">{me.name}</p><span class="inline-block rounded-full bg-brand-100 px-2 py-0.5 text-[11px] font-bold text-brand-800">Admin Utama</span></button>{/if}
           <button class="text-xs font-semibold text-brand-700 md:hidden" onclick={logout}>Keluar</button>
         </div>
       </header>
@@ -393,6 +407,7 @@
             {createProposal} {updateProposal} {chooseProposal}
           />{/if}
         {#if tab === "profile" && me.role === "user"}<Profile user={me} {busy} save={saveProfile} />{/if}
+        {#if tab === "account" && me.role === "admin"}<AdminAccount {busy} changePassword={changeAdminPassword} />{/if}
         {#if tab === "status" && me.role === "user" && !selected}<SubmissionStatus {applications} {proposals} {open} {startApplication} selectedProposalId={selectedProposalId} clearSelection={() => selectedProposalId = ""} />{/if}
         {#if tab === "entities" && me.role === "admin"}<Entities
             {entities} {busy} {error} {createEntity}
@@ -407,7 +422,7 @@
             opened={() => openCreate = false}
             {close} {open} {createApplication} {upload} {action}
             bind:proposalEntity bind:proposalId bind:proposalDate bind:decision bind:reason
-            bind:followStage bind:followDate bind:followNote bind:amount bind:realizationDate
+            bind:followDate bind:followNote bind:amount bind:realizationDate
           />{/if}
       </main>
     </div>
