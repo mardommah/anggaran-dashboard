@@ -93,6 +93,10 @@ app.post("/api/login", async (c) => {
     email: row.email,
     name: row.name,
     role: row.role,
+    pic_phone: row.pic_phone,
+    position: row.position,
+    entity_id: row.profile_entity_id,
+    organization_name: row.profile_entity_id ? (await c.env.DB.prepare("SELECT name FROM entities WHERE id=?").bind(row.profile_entity_id).first<{ name: string }>())?.name || "" : "",
   });
 });
 app.use("/api/*", async (c, next) => {
@@ -109,7 +113,39 @@ app.use("/api/*", async (c, next) => {
   c.set("user", row);
   await next();
 });
-app.get("/api/me", (c) => c.json(c.get("user")));
+app.get("/api/me", async (c) => {
+  const row = await c.env.DB.prepare("SELECT users.id,users.email,users.name,users.role,users.pic_phone,users.position,users.profile_entity_id AS entity_id,COALESCE(entities.name,'') AS organization_name FROM users LEFT JOIN entities ON entities.id=users.profile_entity_id WHERE users.id=?")
+    .bind(c.get("user").id).first();
+  return c.json(row);
+});
+app.patch("/api/me", async (c) => {
+  const user = c.get("user");
+  if (user.role !== "user") return c.json({ error: "Profil pengguna saja" }, 403);
+  const b = await readJson(c.req.raw);
+  const name = safeText(b?.name, 100), email = safeText(b?.email, 254).toLowerCase();
+  const phone = safeText(b?.pic_phone, 30), position = safeText(b?.position, 100), organization = safeText(b?.organization_name, 180);
+  if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !phone || !position || !organization)
+    return c.json({ error: "Lengkapi nama, email, nomor PIC, jabatan, dan instansi" }, 400);
+  const current = await c.env.DB.prepare("SELECT profile_entity_id FROM users WHERE id=?")
+    .bind(user.id).first<{ profile_entity_id: string | null }>();
+  try {
+    if (current?.profile_entity_id) {
+      await c.env.DB.batch([
+        c.env.DB.prepare("UPDATE entities SET name=?,pic_phone=? WHERE id=?").bind(organization, phone, current.profile_entity_id),
+        c.env.DB.prepare("UPDATE users SET name=?,email=?,pic_phone=?,position=? WHERE id=?").bind(name, email, phone, position, user.id),
+      ]);
+    } else {
+      const entityId = crypto.randomUUID();
+      await c.env.DB.batch([
+        c.env.DB.prepare("INSERT INTO entities (id,name,type,pic_phone) VALUES (?,?,'instansi',?)").bind(entityId, organization, phone),
+        c.env.DB.prepare("UPDATE users SET name=?,email=?,pic_phone=?,position=?,profile_entity_id=? WHERE id=? AND profile_entity_id IS NULL").bind(name, email, phone, position, entityId, user.id),
+      ]);
+    }
+  } catch {
+    return c.json({ error: "Email sudah digunakan atau profil berubah" }, 409);
+  }
+  return c.json({ ok: true });
+});
 app.post("/api/logout", async (c) => {
   const token = /(?:^|; )session=([^;]+)/.exec(
     c.req.header("cookie") || "",
@@ -299,8 +335,8 @@ function proposalInput(body: Record<string, unknown> | null) {
   return { name, description, status: status as string, startsOn, endsOn };
 }
 app.get("/api/proposals", async (c) => {
-  const rows = (await c.env.DB.prepare("SELECT id,name,description,status,starts_on,ends_on,created_at FROM proposals").all<ProposalState & { id: string; name: string }>()).results;
-  const proposals = rows.map((row) => ({ ...row, effective_status: effectiveProposalStatus(row) }));
+  const rows = (await c.env.DB.prepare("SELECT id,name,description,status,starts_on,ends_on,created_at,thumbnail_key,background_key FROM proposals").all<ProposalState & { id: string; name: string; thumbnail_key: string | null; background_key: string | null }>()).results;
+  const proposals = rows.map(({ thumbnail_key, background_key, ...row }) => ({ ...row, thumbnail_url: thumbnail_key ? `/api/proposals/${row.id}/images/thumbnail` : null, background_url: background_key ? `/api/proposals/${row.id}/images/background` : null, effective_status: effectiveProposalStatus(row) }));
   const order: Record<string, number> = { active: 0, scheduled: 1, closed: 2 };
   proposals.sort((a, b) => order[a.effective_status] - order[b.effective_status] || a.name.localeCompare(b.name, "id"));
   return c.json(proposals);
@@ -327,13 +363,58 @@ app.patch("/api/proposals/:id", async (c) => {
     .run();
   return c.json({ ok: true });
 });
+app.post("/api/proposals/:id/images/:kind", async (c) => {
+  if (!admin(c.get("user"))) return c.json({ error: "Terlarang" }, 403);
+  const kind = c.req.param("kind");
+  if (kind !== "thumbnail" && kind !== "background") return c.json({ error: "Jenis gambar tidak valid" }, 400);
+  const proposal = await c.env.DB.prepare("SELECT id,thumbnail_key,background_key FROM proposals WHERE id=?")
+    .bind(c.req.param("id")).first<{ id: string; thumbnail_key: string | null; background_key: string | null }>();
+  if (!proposal) return c.json({ error: "Proposal tidak ditemukan" }, 404);
+  if (!await withinRateLimit(c.env.DB, "upload", c.get("user").id, 30)) return c.json({ error: "Terlalu banyak unggahan, tunggu satu menit" }, 429);
+  if (Number(c.req.header("content-length") || 0) > MAX_IMAGE + 100_000) return c.json({ error: "Maksimum 5 MB" }, 413);
+  const file = (await c.req.formData()).get("file");
+  if (!(file instanceof File) || file.size > MAX_IMAGE || file.size < 16) return c.json({ error: "Gambar wajib, maksimum 5 MB" }, 413);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (!imageType(bytes)) return c.json({ error: "Gunakan JPEG, PNG, atau WebP setelah konversi" }, 415);
+  let optimized: Uint8Array;
+  try { optimized = await optimizeImage(c.env.IMAGES, bytes); }
+  catch { return c.json({ error: "Gambar tidak dapat diproses atau dikompresi" }, 415); }
+  const key = `proposals/${proposal.id}/${kind}/${crypto.randomUUID()}`;
+  await c.env.UPLOADS.put(key, optimized, { httpMetadata: { contentType: "image/jpeg" } });
+  const column = kind === "thumbnail" ? "thumbnail_key" : "background_key";
+  try {
+    const previous = kind === "thumbnail" ? proposal.thumbnail_key : proposal.background_key;
+    const updated = await c.env.DB.prepare(`UPDATE proposals SET ${column}=?,updated_at=? WHERE id=? AND ${column} IS ?`)
+      .bind(key, iso(), proposal.id, previous).run();
+    if (!updated.meta.changes) {
+      await c.env.UPLOADS.delete(key);
+      return c.json({ error: "Data berubah, muat ulang" }, 409);
+    }
+  } catch (error) {
+    await c.env.UPLOADS.delete(key);
+    throw error;
+  }
+  const previous = kind === "thumbnail" ? proposal.thumbnail_key : proposal.background_key;
+  if (previous) await c.env.UPLOADS.delete(previous);
+  return c.json({ ok: true });
+});
+app.get("/api/proposals/:id/images/:kind", async (c) => {
+  const kind = c.req.param("kind");
+  if (kind !== "thumbnail" && kind !== "background") return c.json({ error: "Tidak ditemukan" }, 404);
+  const column = kind === "thumbnail" ? "thumbnail_key" : "background_key";
+  const proposal = await c.env.DB.prepare(`SELECT ${column} AS object_key FROM proposals WHERE id=?`)
+    .bind(c.req.param("id")).first<{ object_key: string | null }>();
+  if (!proposal?.object_key) return c.json({ error: "Gambar tidak ditemukan" }, 404);
+  const object = await c.env.UPLOADS.get(proposal.object_key);
+  if (!object) return c.json({ error: "Gambar tidak ditemukan" }, 404);
+  return new Response(object.body as unknown as ReadableStream, { headers: { "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff" } });
+});
 app.get("/api/entities", async (c) =>
-  c.json(
-    (await c.env.DB.prepare("SELECT * FROM entities ORDER BY name").all())
-      .results,
-  ),
+  c.json((await c.env.DB.prepare(c.get("user").role === "admin" ? "SELECT * FROM entities ORDER BY name" : "SELECT entities.* FROM entities JOIN users ON users.profile_entity_id=entities.id WHERE users.id=?")
+    .bind(...(c.get("user").role === "admin" ? [] : [c.get("user").id])).all()).results),
 );
 app.post("/api/entities", async (c) => {
+  if (!admin(c.get("user"))) return c.json({ error: "Terlarang" }, 403);
   const b = await readJson(c.req.raw),
     name = safeText(b?.name, 180);
   if (!name) return c.json({ error: "Nama wajib" }, 400);
@@ -372,6 +453,9 @@ app.post("/api/applications", async (c) => {
       .first())
   )
     return c.json({ error: "Entitas tidak ditemukan" }, 400);
+  if (!admin(c.get("user")) && !(await c.env.DB.prepare("SELECT id FROM users WHERE id=? AND profile_entity_id=?")
+    .bind(c.get("user").id, entityId).first()))
+    return c.json({ error: "Lengkapi profil instansi terlebih dahulu" }, 403);
   const received = safeText(b?.proposal_received_at, 10);
   if (received && !validDate(received))
     return c.json({ error: "Tanggal proposal tidak valid" }, 400);
@@ -381,19 +465,26 @@ app.post("/api/applications", async (c) => {
       .bind(proposalId).first<ProposalState>();
     if (!proposal || effectiveProposalStatus(proposal) !== "active")
       return c.json({ error: "Proposal tidak aktif atau tidak ditemukan" }, 400);
+    if (await c.env.DB.prepare("SELECT id FROM applications WHERE owner_user_id=? AND proposal_id=? AND status IN ('draft','submitted','revision_requested') LIMIT 1")
+      .bind(c.get("user").id, proposalId).first())
+      return c.json({ error: "Pengajuan untuk proposal ini masih diproses" }, 409);
   }
   const id = crypto.randomUUID();
-  await c.env.DB.prepare(
-    "INSERT INTO applications (id,entity_id,owner_user_id,proposal_received_at,proposal_id) VALUES (?,?,?,?,?)",
-  )
-    .bind(id, entityId, c.get("user").id, received || null, proposalId || null)
-    .run();
+  try {
+    await c.env.DB.prepare(
+      "INSERT INTO applications (id,entity_id,owner_user_id,proposal_received_at,proposal_id) VALUES (?,?,?,?,?)",
+    )
+      .bind(id, entityId, c.get("user").id, received || null, proposalId || null)
+      .run();
+  } catch {
+    return c.json({ error: "Pengajuan untuk proposal ini masih diproses" }, 409);
+  }
   return c.json({ id }, 201);
 });
 app.get("/api/applications/:id", async (c) => {
   const row = await application(c, c.req.param("id"));
   if (!row) return c.json({ error: "Tidak ditemukan" }, 404);
-  const [events, attachments, followUps, realizations] = await Promise.all([
+  const [events, attachments, followUps, realizations, realizationRequest] = await Promise.all([
     c.env.DB.prepare(
       "SELECT * FROM events WHERE application_id=? ORDER BY rowid",
     )
@@ -414,6 +505,8 @@ app.get("/api/applications/:id", async (c) => {
     )
       .bind(row.id)
       .all(),
+    c.env.DB.prepare("SELECT kind,description,amount_idr,occurred_at,status,review_note FROM realization_requests WHERE application_id=?")
+      .bind(row.id).first(),
   ]);
   return c.json({
     ...row,
@@ -421,6 +514,7 @@ app.get("/api/applications/:id", async (c) => {
     attachments: attachments.results,
     followUps: followUps.results,
     realizations: realizations.results,
+    realizationRequest,
   });
 });
 app.patch("/api/applications/:id", async (c) => {
@@ -482,6 +576,9 @@ app.post("/api/applications/:id/decision", async (c) => {
     return c.json({ error: "Keputusan tidak valid" }, 409);
   if (decision !== "approved" && !reason)
     return c.json({ error: "Alasan wajib" }, 400);
+  if (decision === "approved" && !(await c.env.DB.prepare("SELECT id FROM follow_ups WHERE application_id=? AND stage=1 AND status='approved' LIMIT 1")
+    .bind(row.id).first()))
+    return c.json({ error: "Terima bukti Follow up tahap 1 sebelum menyetujui pengajuan" }, 409);
   if (
     !(await transition(
       c.env.DB,
@@ -537,9 +634,13 @@ app.post("/api/applications/:id/attachments", async (c) => {
     (purpose === "proposal" || purpose === "revisi");
   const realizationProof =
     purpose === "realisasi" &&
-    admin(c.get("user")) &&
     row.status === "approved";
-  if (!regular && !realizationProof)
+  const followStage = /^follow_up_([1-3])$/.exec(purpose)?.[1];
+  const followUp = followStage ? await c.env.DB.prepare("SELECT status,due_on FROM follow_ups WHERE application_id=? AND stage=?")
+    .bind(row.id, Number(followStage)).first<{ status: string; due_on: string | null }>() : null;
+  const followUpProof = !!followUp && followUp.status === "pending" && (!followUp.due_on || followUp.due_on >= todayMakassar()) &&
+    ["submitted", "revision_requested"].includes(String(row.status));
+  if (!regular && !realizationProof && !followUpProof)
     return c.json({ error: "Lampiran tidak dapat diubah" }, 409);
   if (Number(c.req.header("content-length") || 0) > MAX_IMAGE + 100_000)
     return c.json({ error: "Maksimum 5 MB" }, 413);
@@ -670,6 +771,52 @@ app.post("/api/applications/:id/realizations", async (c) => {
     return c.json({ error: "Realisasi sudah dicatat" }, 409);
   }
   return c.json({ ok: true }, 201);
+});
+app.post("/api/applications/:id/realization-request", async (c) => {
+  const row = await application(c, c.req.param("id"));
+  if (!row) return c.json({ error: "Tidak ditemukan" }, 404);
+  if (row.status !== "approved") return c.json({ error: "Pengajuan belum disetujui" }, 409);
+  if (await c.env.DB.prepare("SELECT id FROM realizations WHERE application_id=?").bind(row.id).first())
+    return c.json({ error: "Realisasi sudah disetujui" }, 409);
+  const b = await readJson(c.req.raw);
+  const kind = safeText(b?.kind, 20), description = safeText(b?.description, 1000), date = safeText(b?.occurred_at, 10);
+  const amount = b?.amount_idr == null || b.amount_idr === "" ? null : Number(b.amount_idr);
+  if (!["money", "service", "goods"].includes(kind) || !validDate(date) ||
+    (kind === "money" && (!Number.isSafeInteger(amount) || Number(amount) <= 0)) ||
+    (kind !== "money" && !description))
+    return c.json({ error: "Jenis, tanggal, nominal uang, atau deskripsi tidak valid" }, 400);
+  const proof = await c.env.DB.prepare("SELECT id FROM attachments WHERE application_id=? AND purpose='realisasi' LIMIT 1")
+    .bind(row.id).first();
+  if (!proof) return c.json({ error: "Unggah bukti realisasi dahulu" }, 400);
+  const existing = await c.env.DB.prepare("SELECT status FROM realization_requests WHERE application_id=?")
+    .bind(row.id).first<{ status: string }>();
+  if (existing && existing.status !== "rejected") return c.json({ error: "Realisasi sedang ditinjau atau sudah disetujui" }, 409);
+  await c.env.DB.prepare("INSERT INTO realization_requests (id,application_id,kind,description,amount_idr,occurred_at) VALUES (?,?,?,?,?,?) ON CONFLICT(application_id) DO UPDATE SET kind=excluded.kind,description=excluded.description,amount_idr=excluded.amount_idr,occurred_at=excluded.occurred_at,status='pending',review_note=NULL,reviewed_by=NULL,updated_at=? WHERE status='rejected'")
+    .bind(crypto.randomUUID(), row.id, kind, description, kind === "money" ? amount : null, date, iso()).run();
+  return c.json({ ok: true }, 201);
+});
+app.post("/api/applications/:id/realization-decision", async (c) => {
+  if (!admin(c.get("user"))) return c.json({ error: "Terlarang" }, 403);
+  const row = await application(c, c.req.param("id"));
+  if (!row) return c.json({ error: "Tidak ditemukan" }, 404);
+  const b = await readJson(c.req.raw);
+  const decision = safeText(b?.decision, 20), note = safeText(b?.note, 1000);
+  if (!["approved", "rejected"].includes(decision) || (decision === "rejected" && !note))
+    return c.json({ error: "Keputusan atau alasan tidak valid" }, 400);
+  const request = await c.env.DB.prepare("SELECT * FROM realization_requests WHERE application_id=? AND status='pending'")
+    .bind(row.id).first<{ id: string; kind: string; amount_idr: number | null; occurred_at: string }>();
+  if (!request) return c.json({ error: "Tidak ada realisasi menunggu tinjauan" }, 409);
+  const statements = [c.env.DB.prepare("UPDATE realization_requests SET status=?,review_note=?,reviewed_by=?,updated_at=? WHERE id=? AND status='pending'")
+    .bind(decision, note, c.get("user").id, iso(), request.id)];
+  if (decision === "approved") statements.push(c.env.DB.prepare("INSERT INTO realizations (id,application_id,amount_idr,occurred_at,confirmed_by) SELECT ?,?,?,?,? WHERE changes()>0")
+    .bind(crypto.randomUUID(), row.id, request.kind === "money" ? request.amount_idr : 0, request.occurred_at, c.get("user").id));
+  try {
+    const results = await c.env.DB.batch(statements);
+    if (!results[0].meta.changes) return c.json({ error: "Data berubah, muat ulang" }, 409);
+  } catch {
+    return c.json({ error: "Realisasi sudah dicatat" }, 409);
+  }
+  return c.json({ ok: true });
 });
 app.get("/api/dashboard", async (c) => {
   if (!admin(c.get("user"))) return c.json({ error: "Terlarang" }, 403);

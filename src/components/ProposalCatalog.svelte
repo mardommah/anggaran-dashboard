@@ -1,12 +1,14 @@
 <script lang="ts">
   import type { Proposal, ProposalInput } from "../lib/types";
+  import FilePicker from "./FilePicker.svelte";
 
   export let proposals: Proposal[];
   export let isAdmin: boolean;
   export let busy: boolean;
   export let error: string;
-  export let createProposal: (data: ProposalInput) => Promise<boolean>;
-  export let updateProposal: (id: string, data: ProposalInput) => Promise<boolean>;
+  type Images = { thumbnail: File | null; background: File | null };
+  export let createProposal: (data: ProposalInput, images: Images) => Promise<boolean>;
+  export let updateProposal: (id: string, data: ProposalInput, images: Images) => Promise<boolean>;
   export let chooseProposal: (id: string) => void;
   let createDialog: HTMLDialogElement;
   let editDialog: HTMLDialogElement;
@@ -16,8 +18,10 @@
   let status: Proposal["status"] = "active";
   let startsOn = "";
   let endsOn = "";
+  let thumbnail: File | null = null;
+  let background: File | null = null;
   let search = "";
-  let statusFilter = "";
+  let statusFilter = isAdmin ? "" : "active";
   let page = 1;
   const pageSize = 10;
   $: filtered = proposals.filter((proposal) =>
@@ -33,6 +37,8 @@
     status = "active";
     startsOn = "";
     endsOn = "";
+    thumbnail = null;
+    background = null;
     createDialog.showModal();
   }
   function startEdit(proposal: Proposal) {
@@ -42,6 +48,8 @@
     status = proposal.status;
     startsOn = proposal.starts_on || "";
     endsOn = proposal.ends_on || "";
+    thumbnail = null;
+    background = null;
     editDialog.showModal();
   }
 </script>
@@ -61,13 +69,28 @@
     </select></label>
   </div>
   <p class="text-sm muted" role="status">{filtered.length} proposal ditemukan</p>
+  {#if !isAdmin}
+    <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      {#each visible as proposal}
+        <article class="overflow-hidden rounded-xl border border-brand-100 bg-white">
+          <div class="h-28 bg-cover bg-center" style={`background-image:url('${proposal.background_url || "/proposal-background.svg"}')`}></div>
+          <div class="p-4 space-y-3">
+            <div class="flex items-start gap-3"><img src={proposal.thumbnail_url || "/proposal-thumbnail.svg"} alt="" class="h-14 w-16 rounded-lg object-cover" /><div><h3 class="font-semibold">{proposal.name}</h3><p class="text-sm muted">{proposal.effective_status === "active" ? "Aktif" : proposal.effective_status === "scheduled" ? "Terjadwal" : "Tutup"}</p></div></div>
+            <p class="text-sm">{proposal.description || "Belum ada deskripsi."}</p>
+            {#if proposal.starts_on && proposal.ends_on}<p class="text-sm muted">{proposal.starts_on} s.d. {proposal.ends_on}</p>{/if}
+            {#if proposal.effective_status === "active"}<button class="btn tap" onclick={() => chooseProposal(proposal.id)}>Pilih proposal</button>{/if}
+          </div>
+        </article>
+      {:else}<p class="muted">Tidak ada proposal sesuai filter.</p>{/each}
+    </div>
+  {:else}
   <div class="table-scroll">
     <table class="data-table">
-      <thead><tr><th scope="col">Nama proposal</th><th scope="col">Deskripsi</th><th scope="col">Periode aktif</th><th scope="col">Status</th><th scope="col">Aksi</th></tr></thead>
+      <thead><tr><th scope="col">Proposal</th><th scope="col">Deskripsi</th><th scope="col">Periode aktif</th><th scope="col">Status</th><th scope="col">Aksi</th></tr></thead>
       <tbody>
         {#each visible as proposal}
           <tr>
-            <td class="font-semibold">{proposal.name}</td>
+            <td><div class="flex items-center gap-3"><img src={proposal.thumbnail_url || "/proposal-thumbnail.svg"} alt="" class="h-12 w-16 rounded-lg object-cover" /><span class="font-semibold">{proposal.name}</span></div></td>
             <td>{proposal.description || "—"}</td>
             <td>{proposal.starts_on && proposal.ends_on ? `${proposal.starts_on} s.d. ${proposal.ends_on}` : "—"}</td>
             <td>{proposal.effective_status === "active" ? "Aktif" : proposal.effective_status === "scheduled" ? "Terjadwal" : "Tutup"}</td>
@@ -83,6 +106,7 @@
       </tbody>
     </table>
   </div>
+  {/if}
   {#if pageCount > 1}<div class="flex items-center justify-between gap-3">
     <button class="btn btn-secondary tap" disabled={page === 1} onclick={() => page--}>Sebelumnya</button>
     <span class="text-sm muted">Halaman {page} dari {pageCount}</span>
@@ -96,16 +120,18 @@
     {#if error}<div class="toast toast-error dialog-toast" role="alert">{error}</div>{/if}
     <form class="space-y-4" onsubmit={async (event) => {
       event.preventDefault();
-      if (await createProposal({ name, description, status, starts_on: status === "scheduled" ? startsOn : null, ends_on: status === "scheduled" ? endsOn : null })) createDialog.close();
+      if (await createProposal({ name, description, status, starts_on: status === "scheduled" ? startsOn : null, ends_on: status === "scheduled" ? endsOn : null }, { thumbnail, background })) createDialog.close();
     }}>
       <label class="field">Nama proposal<input bind:value={name} maxlength="180" required /></label>
       <label class="field">Deskripsi<textarea bind:value={description} maxlength="2000" rows="4"></textarea></label>
+      <FilePicker label="Thumbnail (opsional)" onchange={(event) => thumbnail = (event.currentTarget as HTMLInputElement).files?.[0] || null} />
+      <FilePicker label="Background (opsional)" onchange={(event) => background = (event.currentTarget as HTMLInputElement).files?.[0] || null} />
       <label class="field">Status<select bind:value={status}><option value="active">Aktif</option><option value="scheduled">Terjadwal</option><option value="closed">Tutup</option></select></label>
       {#if status === "scheduled"}
         <label class="field">Tanggal mulai<input type="date" bind:value={startsOn} required /></label>
         <label class="field">Tanggal akhir<input type="date" bind:value={endsOn} min={startsOn} required /></label>
       {/if}
-      <div class="flex justify-end gap-2 pt-3 border-t border-teal-100">
+      <div class="flex justify-end gap-2 pt-3 border-t border-brand-100">
         <button type="button" class="btn btn-secondary tap" onclick={() => createDialog.close()}>Batal</button>
         <button type="submit" class="btn tap" disabled={busy}>Simpan proposal</button>
       </div>
@@ -116,16 +142,18 @@
     {#if error}<div class="toast toast-error dialog-toast" role="alert">{error}</div>{/if}
     <form class="space-y-4" onsubmit={async (event) => {
       event.preventDefault();
-      if (target && await updateProposal(target.id, { name, description, status, starts_on: status === "scheduled" ? startsOn : null, ends_on: status === "scheduled" ? endsOn : null })) editDialog.close();
+      if (target && await updateProposal(target.id, { name, description, status, starts_on: status === "scheduled" ? startsOn : null, ends_on: status === "scheduled" ? endsOn : null }, { thumbnail, background })) editDialog.close();
     }}>
       <label class="field">Nama proposal<input bind:value={name} maxlength="180" required /></label>
       <label class="field">Deskripsi<textarea bind:value={description} maxlength="2000" rows="4"></textarea></label>
+      <FilePicker label="Ganti thumbnail (opsional)" onchange={(event) => thumbnail = (event.currentTarget as HTMLInputElement).files?.[0] || null} />
+      <FilePicker label="Ganti background (opsional)" onchange={(event) => background = (event.currentTarget as HTMLInputElement).files?.[0] || null} />
       <label class="field">Status<select bind:value={status}><option value="active">Aktif</option><option value="scheduled">Terjadwal</option><option value="closed">Tutup</option></select></label>
       {#if status === "scheduled"}
         <label class="field">Tanggal mulai<input type="date" bind:value={startsOn} required /></label>
         <label class="field">Tanggal akhir<input type="date" bind:value={endsOn} min={startsOn} required /></label>
       {/if}
-      <div class="flex justify-end gap-2 pt-3 border-t border-teal-100">
+      <div class="flex justify-end gap-2 pt-3 border-t border-brand-100">
         <button type="button" class="btn btn-secondary tap" onclick={() => editDialog.close()}>Batal</button>
         <button type="submit" class="btn tap" disabled={busy}>Simpan perubahan</button>
       </div>

@@ -10,7 +10,7 @@
     "build:pages": "bun run build && cp pages/_worker.js dist/_worker.js",
     "deploy:pages": "bun run build:pages && wrangler pages deploy ../dist --cwd pages --branch main",
     "check": "tsc --noEmit && bun run build",
-    "test": "bun test worker src/lib/image.test.ts",
+    "test": "bun test worker src/lib/image.test.ts src/lib/format.test.ts",
     "types": "wrangler types"
   },
   "dependencies": {"hono": "^4.13.9", "svelte": "^5.57.1"},

@@ -103,7 +103,7 @@
     <label class="field">Nama<input bind:value={newName} required /></label>
     <label class="field">Email<input type="email" bind:value={newEmail} required /></label>
     <label class="field">Kata sandi awal<input type="password" bind:value={newPassword} minlength="8" required /></label>
-    <div class="flex justify-end gap-2 pt-3 border-t border-teal-100">
+    <div class="flex justify-end gap-2 pt-3 border-t border-brand-100">
       <button type="button" class="btn btn-secondary tap" onclick={() => createDialog.close()}>Batal</button>
       <button type="submit" class="btn tap" disabled={busy}>Buat akun</button>
     </div>
@@ -124,7 +124,7 @@
     <label class="field">Email<input type="email" bind:value={editEmail} required /></label>
     <label class="field">Kata sandi baru (opsional)<input type="password" bind:value={editPassword} autocomplete="new-password" /></label>
     <label class="field">Status<select bind:value={editActive}><option value={true}>Aktif</option><option value={false}>Nonaktif</option></select></label>
-    <div class="flex justify-end gap-2 pt-3 border-t border-teal-100">
+    <div class="flex justify-end gap-2 pt-3 border-t border-brand-100">
       <button type="button" class="btn btn-secondary tap" onclick={() => editDialog.close()}>Batal</button>
       <button type="submit" class="btn tap" disabled={busy}>Simpan perubahan</button>
     </div>

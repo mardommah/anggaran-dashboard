@@ -77,7 +77,7 @@
     <label class="field">Alamat<input bind:value={entityAddress} /></label>
     <label class="field">No. PIC<input type="tel" bind:value={entityPhone} /></label>
     <label class="field">Tahun target<input type="number" min="2020" max="2100" bind:value={targetYear} /></label>
-    <div class="flex justify-end gap-2 pt-3 border-t border-teal-100">
+    <div class="flex justify-end gap-2 pt-3 border-t border-brand-100">
       <button type="button" class="btn btn-secondary tap" onclick={() => createDialog.close()}>Batal</button>
       <button type="submit" class="btn tap" disabled={busy}>Simpan entitas</button>
     </div>

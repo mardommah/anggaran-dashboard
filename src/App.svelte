@@ -5,6 +5,8 @@
   import Entities from "./components/Entities.svelte";
   import Users from "./components/Users.svelte";
   import Login from "./components/Login.svelte";
+  import Profile from "./components/Profile.svelte";
+  import SubmissionStatus from "./components/SubmissionStatus.svelte";
   import NavIcon from "./components/NavIcon.svelte";
   import { compress } from "./lib/image";
   import type { Application, DashboardData, Entity, Proposal, ProposalInput, User } from "./lib/types";
@@ -27,10 +29,12 @@
     applications: "Pengajuan",
     entities: "Entitas",
     users: "Pengguna",
+    profile: "Profil",
+    status: "Status Pengajuan",
   } as const;
   type Tab = keyof typeof navigation;
   const adminTabs: Tab[] = ["dashboard", "proposals", "applications", "entities", "users"];
-  const userTabs: Tab[] = ["proposals", "applications", "entities"];
+  const userTabs: Tab[] = ["proposals", "status", "profile"];
   let tab: Tab = "applications";
   let entities: Entity[] = [],
     proposals: Proposal[] = [],
@@ -45,6 +49,7 @@
     targetYear = new Date().getFullYear();
   let proposalEntity = "",
     proposalId = "",
+    selectedProposalId = "",
     proposalDate = "",
     openCreate = false,
     decision = "approved",
@@ -64,6 +69,7 @@
   function selectTab(next: Tab) {
     tab = next;
     selected = null;
+    if (next === "status") selectedProposalId = "";
   }
   window.addEventListener("online", () => (online = true));
   window.addEventListener("offline", () => (online = false));
@@ -110,6 +116,7 @@
   async function boot() {
     try {
       me = await api("/me");
+      if (me?.role === "user") tab = "proposals";
       await refresh();
     } catch {
       me = null;
@@ -125,6 +132,7 @@
         body: body({ email, password }),
       });
       password = "";
+      if (me?.role === "user") tab = "proposals";
       await refresh();
     });
   }
@@ -143,7 +151,7 @@
   async function open(id: string) {
     await act(async () => {
       selected = await api("/applications/" + id);
-      tab = "applications";
+      tab = me?.role === "user" ? "status" : "applications";
     });
   }
   async function createEntity() {
@@ -173,7 +181,7 @@
       const result = await api("/applications", {
         method: "POST",
         body: body({
-          entity_id: proposalEntity,
+          entity_id: me?.role === "user" ? me.entity_id : proposalEntity,
           proposal_id: proposalId,
           proposal_received_at: proposalDate,
         }),
@@ -215,6 +223,7 @@
         body: data ? body(data) : undefined,
       });
       await refresh();
+      selected = await api("/applications/" + selected!.id);
       message = "Berhasil disimpan";
     });
   }
@@ -254,20 +263,31 @@
     });
     return deleted;
   }
-  async function createProposal(data: ProposalInput) {
+  async function saveProposalImages(id: string, images: { thumbnail: File | null; background: File | null }) {
+    for (const kind of ["thumbnail", "background"] as const) {
+      const file = images[kind];
+      if (!file) continue;
+      const form = new FormData();
+      form.append("file", await compress(file), "proposal.jpg");
+      await api(`/proposals/${id}/images/${kind}`, { method: "POST", body: form });
+    }
+  }
+  async function createProposal(data: ProposalInput, images: { thumbnail: File | null; background: File | null }) {
     let created = false;
     await act(async () => {
-      await api("/proposals", { method: "POST", body: body(data) });
+      const createdProposal = await api("/proposals", { method: "POST", body: body(data) });
+      await saveProposalImages(createdProposal.id, images);
       await refresh();
       message = "Proposal dibuat";
       created = true;
     });
     return created;
   }
-  async function updateProposal(id: string, data: ProposalInput) {
+  async function updateProposal(id: string, data: ProposalInput, images: { thumbnail: File | null; background: File | null }) {
     let saved = false;
     await act(async () => {
       await api("/proposals/" + id, { method: "PATCH", body: body(data) });
+      await saveProposalImages(id, images);
       await refresh();
       message = "Proposal diperbarui";
       saved = true;
@@ -275,10 +295,35 @@
     return saved;
   }
   function chooseProposal(id: string) {
+    if (me?.role === "user") {
+      selectedProposalId = id;
+      selected = null;
+      tab = "status";
+      return;
+    }
     proposalId = id;
     selected = null;
     openCreate = true;
     tab = "applications";
+  }
+  function startApplication(id: string) {
+    if (!me?.entity_id) {
+      tab = "profile";
+      message = "Lengkapi profil sebelum mengajukan proposal";
+      return;
+    }
+    proposalId = id;
+    selected = null;
+    openCreate = true;
+    tab = "applications";
+  }
+  async function saveProfile(data: { name: string; email: string; pic_phone: string; position: string; organization_name: string }) {
+    await act(async () => {
+      await api("/me", { method: "PATCH", body: body(data) });
+      me = await api("/me");
+      await refresh();
+      message = "Profil tersimpan";
+    });
   }
 </script>
 
@@ -302,7 +347,7 @@
 {:else}
   <div class="min-h-screen pb-20 md:pb-0 md:flex">
     <aside
-      class="hidden md:flex md:w-60 md:min-h-screen md:flex-col bg-teal-950 text-white p-5 gap-2"
+      class="hidden md:flex md:w-60 md:h-dvh md:sticky md:top-0 md:shrink-0 md:overflow-y-auto md:flex-col bg-brand-950 text-white p-5 gap-2"
     >
       <div class="flex items-center gap-3 mb-5">
         <img src="/icon.svg" alt="" class="w-9 h-9" />
@@ -310,29 +355,30 @@
       </div>
       {#each me.role === "admin" ? adminTabs : userTabs as item}<button
           class="text-left tap rounded-lg px-3 flex items-center gap-3 {tab === item
-            ? 'bg-teal-700'
+            ? 'bg-brand-700'
             : ''}"
           onclick={() => selectTab(item)}
           ><NavIcon name={item} />{navigation[item]}</button
         >{/each}
-      <div class="mt-auto text-sm opacity-80">{me.name}<br />{me.email}</div>
+      <div class="mt-auto text-sm border-t border-brand-800 pt-4"><span class="inline-block rounded-full bg-brand-700 px-2 py-0.5 text-xs font-bold mb-2">{me.role === "admin" ? "Admin Utama" : "Akun Pengguna"}</span><p class="font-semibold break-words">{me.name}</p><p class="text-brand-200 break-all">{me.email}</p></div>
       <button class="text-left tap" onclick={logout}>Keluar</button>
     </aside>
     <div class="flex-1 min-w-0">
       <header
-        class="bg-white border-b border-teal-100 p-4 md:px-8 flex items-center justify-between"
+        class="bg-white border-b border-brand-100 p-4 md:px-8 flex items-center justify-between"
       >
         <div>
-          <p class="text-xs font-bold tracking-wide text-teal-700">MY-ANGGARAN</p>
+          <p class="text-xs font-bold tracking-wide text-brand-700">MY-ANGGARAN</p>
           <h1 class="font-bold text-xl">
             {navigation[tab]}
           </h1>
         </div>
-        <div class="text-right">
-          <p class="text-sm font-medium">{me.name}</p>
-          <button class="text-xs text-teal-700 md:hidden" onclick={logout}
-            >Keluar</button
-          >
+        <div class="flex items-center gap-2 sm:gap-3">
+          {#if me.role === "user"}<button type="button" class="flex items-center gap-2 rounded-xl border border-brand-200 bg-brand-50 px-2 sm:px-3 py-1.5 text-left hover:bg-brand-100" onclick={() => selectTab("profile")} aria-label="Buka profil pengguna">
+            <span class="grid place-items-center size-9 rounded-full bg-brand-700 text-white font-bold">{me.name.slice(0, 1).toUpperCase()}</span>
+            <span><span class="block max-w-24 sm:max-w-40 truncate text-sm font-semibold leading-tight">{me.name}</span><span class="block text-[10px] sm:text-[11px] font-bold text-brand-700 uppercase tracking-wide">Akun Pengguna</span></span>
+          </button>{:else}<div class="text-right"><p class="text-sm font-semibold">{me.name}</p><span class="inline-block rounded-full bg-brand-100 px-2 py-0.5 text-[11px] font-bold text-brand-800">Admin Utama</span></div>{/if}
+          <button class="text-xs font-semibold text-brand-700 md:hidden" onclick={logout}>Keluar</button>
         </div>
       </header>
       <main class="p-4 md:p-8 max-w-6xl mx-auto space-y-5">
@@ -346,7 +392,9 @@
             {proposals} {busy} {error} isAdmin={me.role === "admin"}
             {createProposal} {updateProposal} {chooseProposal}
           />{/if}
-        {#if tab === "entities"}<Entities
+        {#if tab === "profile" && me.role === "user"}<Profile user={me} {busy} save={saveProfile} />{/if}
+        {#if tab === "status" && me.role === "user" && !selected}<SubmissionStatus {applications} {proposals} {open} {startApplication} selectedProposalId={selectedProposalId} clearSelection={() => selectedProposalId = ""} />{/if}
+        {#if tab === "entities" && me.role === "admin"}<Entities
             {entities} {busy} {error} {createEntity}
             bind:entityName bind:entityType bind:entityAddress bind:entityPhone bind:targetYear
           />{/if}
@@ -354,8 +402,8 @@
             {users} {busy} {error} {createUser} {updateUser} {deleteUser}
             bind:newName bind:newEmail bind:newPassword
           />{/if}
-        {#if tab === "applications"}<Applications
-            {selected} {applications} {entities} {proposals} isAdmin={me.role === "admin"} {busy} {error} {openCreate}
+        {#if tab === "applications" || (tab === "status" && me.role === "user" && selected)}<Applications
+            {selected} {applications} {entities} {proposals} isAdmin={me.role === "admin"} {busy} {error} {openCreate} organizationName={me.organization_name || ""}
             opened={() => openCreate = false}
             {close} {open} {createApplication} {upload} {action}
             bind:proposalEntity bind:proposalId bind:proposalDate bind:decision bind:reason
@@ -364,11 +412,11 @@
       </main>
     </div>
     <nav
-      class="fixed md:hidden bottom-0 inset-x-0 bg-white border-t border-teal-100 grid {me.role === 'admin' ? 'grid-cols-5' : 'grid-cols-3'} z-20"
+      class="fixed md:hidden bottom-0 inset-x-0 bg-white border-t border-brand-100 grid {me.role === 'admin' ? 'grid-cols-5' : 'grid-cols-3'} z-20"
     >
       {#each me.role === "admin" ? adminTabs : userTabs as item}<button
           class="tap min-w-0 text-xs py-2 flex flex-col items-center justify-center gap-1 {tab === item
-            ? 'text-teal-700 font-bold'
+            ? 'text-brand-700 font-bold'
             : 'text-slate-600'}"
           onclick={() => selectTab(item)}
           ><NavIcon name={item} /><span>{navigation[item]}</span></button

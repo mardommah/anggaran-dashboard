@@ -1,0 +1,3 @@
+ALTER TABLE users ADD COLUMN pic_phone TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN position TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN profile_entity_id TEXT REFERENCES entities(id);

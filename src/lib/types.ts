@@ -18,6 +18,10 @@ export type User = {
   email: string;
   role: "admin" | "user";
   active?: number;
+  pic_phone?: string;
+  position?: string;
+  entity_id?: string | null;
+  organization_name?: string;
 };
 
 export type Entity = { id: string; name: string; type?: string; target_year?: number | null };
@@ -31,6 +35,8 @@ export type Proposal = {
   starts_on: string | null;
   ends_on: string | null;
   created_at: string;
+  thumbnail_url: string | null;
+  background_url: string | null;
 };
 
 export type ProposalInput = {
@@ -43,6 +49,7 @@ export type ProposalInput = {
 
 export type Application = {
   id: string;
+  created_at?: string;
   entity_name: string;
   proposal_id: string | null;
   proposal_name: string | null;
@@ -53,6 +60,7 @@ export type Application = {
   owner_user_id: string;
   events?: Array<{ id: string; kind: string; note: string; created_at: string }>;
   attachments?: Array<{ id: string; purpose: string; revision_no: number }>;
-  followUps?: Array<{ id: string; stage: number; note: string; occurred_at: string }>;
+  followUps?: Array<{ id: string; stage: number; note: string; occurred_at: string; due_on: string | null; status: "pending" | "approved" | "rejected"; review_note: string | null }>;
   realizations?: Array<{ id: string; amount_idr: number; occurred_at: string }>;
+  realizationRequest?: { kind: "money" | "service" | "goods"; description: string; amount_idr: number | null; occurred_at: string; status: "pending" | "approved" | "rejected"; review_note: string | null } | null;
 };
