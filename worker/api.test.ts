@@ -8,6 +8,7 @@ function harness() {
   const sqlite = new Database(':memory:');
   sqlite.exec('PRAGMA foreign_keys=ON');
   sqlite.exec(readFileSync('migrations/0001_initial.sql','utf8'));
+  sqlite.exec(readFileSync('migrations/0002_proposal_catalog.sql','utf8'));
   const records = new Map<string,Uint8Array>();
   const db = {
     prepare(sql:string) {
@@ -67,6 +68,8 @@ test('alur lengkap: admin, akses, revisi, bukti, realisasi, dashboard', async ()
   const proof=new FormData();proof.append('file',fakeImage);
   expect((await call('/api/applications/'+id+'/attachments','POST',proof,admin,{'x-attachment-purpose':'realisasi'})).status).toBe(201);
   expect((await call('/api/applications/'+id+'/realizations','POST',{amount_idr:1000000,occurred_at:'2026-10-02'},admin)).status).toBe(201);
+  const listed=(await call('/api/applications','GET',undefined,admin)).result as unknown as Array<{id:string;realized_amount_idr:number|null}>;
+  expect(listed.find((item)=>item.id===id)?.realized_amount_idr).toBe(1000000);
   expect((await call('/api/applications/'+id+'/realizations','POST',{amount_idr:1000000,occurred_at:'2026-10-02'},admin)).status).toBe(409);
   expect((await call('/api/applications/'+id+'/follow-ups','POST',{stage:2,occurred_at:'2026-10-02',note:'Melompat'},admin)).status).toBe(409);
   expect((await call('/api/applications/'+id+'/follow-ups','POST',{stage:1,occurred_at:'2026-10-02',note:'Dihubungi'},admin)).status).toBe(201);
@@ -83,6 +86,83 @@ test('alur lengkap: admin, akses, revisi, bukti, realisasi, dashboard', async ()
   expect(dashboard.lists.proposals[0].name).toBe('PT Contoh');
   expect(dashboard.lists.followUps[0].stage).toBe(1);
   expect(sqlite.query('SELECT COUNT(*) AS n FROM decisions').get() as {n:number}).toEqual({n:2});
+});
+
+test('admin mengganti email login dengan kata sandi dan mencabut sesi', async () => {
+  const {call}=harness();
+  await call('/api/setup','POST',{email:'admin@example.test',name:'Admin',password:'Abcdef1!'},'',{'x-setup-key':'setup-test'});
+  const cookie=(await call('/api/login','POST',{email:'admin@example.test',password:'Abcdef1!'})).cookie;
+  expect((await call('/api/change-email','POST',{email:'baru@example.test',current:'salah'},cookie)).status).toBe(403);
+  expect((await call('/api/change-email','POST',{email:'tidak-valid',current:'Abcdef1!'},cookie)).status).toBe(400);
+  expect((await call('/api/change-email','POST',{email:'baru@example.test',current:'Abcdef1!'},cookie)).status).toBe(200);
+  expect((await call('/api/me','GET',undefined,cookie)).status).toBe(401);
+  expect((await call('/api/login','POST',{email:'admin@example.test',password:'Abcdef1!'})).status).toBe(401);
+  expect((await call('/api/login','POST',{email:'baru@example.test',password:'Abcdef1!'})).status).toBe(200);
+});
+
+test('admin mengubah dan menonaktifkan pengguna tanpa menghapus riwayat', async () => {
+  const {call,sqlite}=harness();
+  await call('/api/setup','POST',{email:'admin@example.test',name:'Admin',password:'Abcdef1!'},'',{'x-setup-key':'setup-test'});
+  const admin=(await call('/api/login','POST',{email:'admin@example.test',password:'Abcdef1!'})).cookie;
+  await call('/api/users','POST',{name:'User',email:'user@example.test',password:'Abcdef1!'},admin);
+  const target=(await call('/api/users','GET',undefined,admin)).result!.find((user:{role:string})=>user.role==='user');
+  const user=(await call('/api/login','POST',{email:'user@example.test',password:'Abcdef1!'})).cookie;
+  const entity=(await call('/api/entities','POST',{name:'PT Tetap'},user)).result!.id;
+  await call('/api/applications','POST',{entity_id:entity},user);
+  expect((await call('/api/users/'+target.id,'PATCH',{name:'Ubah',email:'ubah@example.test',active:true},user)).status).toBe(403);
+  expect((await call('/api/users/'+target.id,'DELETE',undefined,user)).status).toBe(403);
+  const adminId=(await call('/api/me','GET',undefined,admin)).result!.id;
+  expect((await call('/api/users/'+adminId,'PATCH',{name:'Lain',email:'lain@example.test',active:false},admin)).status).toBe(403);
+  expect((await call('/api/users/'+adminId,'DELETE',undefined,admin)).status).toBe(403);
+  expect((await call('/api/users/'+target.id,'PATCH',{name:'Ubah',email:'invalid',active:true},admin)).status).toBe(400);
+  expect((await call('/api/users/'+target.id,'PATCH',{name:'Ubah',email:'ubah@example.test',active:true},admin)).status).toBe(200);
+  expect((await call('/api/me','GET',undefined,user)).status).toBe(401);
+  expect((await call('/api/login','POST',{email:'ubah@example.test',password:'Abcdef1!'})).status).toBe(200);
+  expect((await call('/api/users/'+target.id,'DELETE',undefined,admin)).status).toBe(200);
+  expect((await call('/api/login','POST',{email:'ubah@example.test',password:'Abcdef1!'})).status).toBe(401);
+  expect((sqlite.query('SELECT COUNT(*) AS n FROM applications WHERE owner_user_id=?').get(target.id) as {n:number}).n).toBe(1);
+  expect((await call('/api/users/'+target.id,'PATCH',{name:'Ubah',email:'ubah@example.test',active:true},admin)).status).toBe(200);
+  expect((await call('/api/login','POST',{email:'ubah@example.test',password:'Abcdef1!'})).status).toBe(200);
+});
+
+test('katalog proposal aktif dapat dipilih, tutup menolak pengajuan baru', async () => {
+  const {call}=harness();
+  await call('/api/setup','POST',{email:'admin@example.test',name:'Admin',password:'Abcdef1!'},'',{'x-setup-key':'setup-test'});
+  const admin=(await call('/api/login','POST',{email:'admin@example.test',password:'Abcdef1!'})).cookie;
+  await call('/api/users','POST',{name:'User',email:'user@example.test',password:'Abcdef1!'},admin);
+  const user=(await call('/api/login','POST',{email:'user@example.test',password:'Abcdef1!'})).cookie;
+  expect((await call('/api/proposals','POST',{name:'Program A'},user)).status).toBe(403);
+  const created=await call('/api/proposals','POST',{name:'Program A',description:'Bantuan tahunan',status:'active'},admin);
+  expect(created.status).toBe(201);
+  const proposalId=created.result!.id;
+  expect((await call('/api/proposals','GET',undefined,user)).result![0].status).toBe('active');
+  const entity=(await call('/api/entities','POST',{name:'PT Contoh'},user)).result!.id;
+  const application=await call('/api/applications','POST',{entity_id:entity,proposal_id:proposalId},user);
+  expect(application.status).toBe(201);
+  expect((await call('/api/applications','GET',undefined,user)).result![0].proposal_name).toBe('Program A');
+  expect((await call('/api/proposals/'+proposalId,'PATCH',{name:'Program A',description:'Tutup',status:'closed'},user)).status).toBe(403);
+  expect((await call('/api/proposals/'+proposalId,'PATCH',{name:'Program A',description:'Tutup',status:'closed'},admin)).status).toBe(200);
+  expect((await call('/api/applications','POST',{entity_id:entity,proposal_id:proposalId},user)).status).toBe(400);
+  expect((await call('/api/applications/'+application.result!.id,'GET',undefined,user)).status).toBe(200);
+});
+
+test('proposal terjadwal aktif hanya dalam rentang tanggal Makassar', async () => {
+  const {call}=harness();
+  await call('/api/setup','POST',{email:'admin@example.test',name:'Admin',password:'Abcdef1!'},'',{'x-setup-key':'setup-test'});
+  const admin=(await call('/api/login','POST',{email:'admin@example.test',password:'Abcdef1!'})).cookie;
+  const day=(offset:number)=>new Date(Date.now()+8*60*60*1000+offset*86400000).toISOString().slice(0,10);
+  const current=(await call('/api/proposals','POST',{name:'Sekarang',description:'',status:'scheduled',starts_on:day(-1),ends_on:day(1)},admin)).result!.id;
+  const future=(await call('/api/proposals','POST',{name:'Mendatang',description:'',status:'scheduled',starts_on:day(1),ends_on:day(2)},admin)).result!.id;
+  const past=(await call('/api/proposals','POST',{name:'Lampau',description:'',status:'scheduled',starts_on:day(-2),ends_on:day(-1)},admin)).result!.id;
+  expect((await call('/api/proposals','POST',{name:'Salah',status:'scheduled',starts_on:day(1),ends_on:day(-1)},admin)).status).toBe(400);
+  const list=(await call('/api/proposals','GET',undefined,admin)).result as unknown as Array<{id:string;effective_status:string}>;
+  expect(list.find((item)=>item.id===current)?.effective_status).toBe('active');
+  expect(list.find((item)=>item.id===future)?.effective_status).toBe('scheduled');
+  expect(list.find((item)=>item.id===past)?.effective_status).toBe('closed');
+  const entity=(await call('/api/entities','POST',{name:'PT Contoh'},admin)).result!.id;
+  expect((await call('/api/applications','POST',{entity_id:entity,proposal_id:current},admin)).status).toBe(201);
+  expect((await call('/api/applications','POST',{entity_id:entity,proposal_id:future},admin)).status).toBe(400);
+  expect((await call('/api/applications','POST',{entity_id:entity,proposal_id:past},admin)).status).toBe(400);
 });
 
 test('akses lintas pengguna, origin asing, format dan ukuran gambar', async () => {

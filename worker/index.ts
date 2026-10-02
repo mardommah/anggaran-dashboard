@@ -161,13 +161,37 @@ app.post("/api/change-password", async (c) => {
   );
   return c.json({ ok: true });
 });
+app.post("/api/change-email", async (c) => {
+  const user = c.get("user");
+  if (user.role !== "admin") return c.json({ error: "Terlarang" }, 403);
+  const body = await readJson(c.req.raw);
+  const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
+  const current = String(body?.current || "");
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+    return c.json({ error: "Email tidak valid" }, 400);
+  const row = await c.env.DB.prepare("SELECT password_hash FROM users WHERE id=?")
+    .bind(user.id)
+    .first<{ password_hash: string }>();
+  if (!row || !(await verifyPassword(current, row.password_hash)))
+    return c.json({ error: "Kata sandi saat ini salah" }, 403);
+  try {
+    await c.env.DB.batch([
+      c.env.DB.prepare("UPDATE users SET email=? WHERE id=?").bind(email, user.id),
+      c.env.DB.prepare("UPDATE sessions SET revoked_at=? WHERE user_id=?").bind(iso(), user.id),
+    ]);
+  } catch {
+    return c.json({ error: "Email sudah digunakan" }, 409);
+  }
+  c.header("Set-Cookie", "session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0");
+  return c.json({ ok: true });
+});
 const admin = (user: User) => user.role === "admin";
 async function application(
   c: { env: Env; get: (key: "user") => User },
   id: string,
 ) {
   const row = await c.env.DB.prepare(
-    "SELECT applications.*, entities.name AS entity_name FROM applications JOIN entities ON entities.id=applications.entity_id WHERE applications.id=?",
+    "SELECT applications.*, entities.name AS entity_name, proposals.name AS proposal_name FROM applications JOIN entities ON entities.id=applications.entity_id LEFT JOIN proposals ON proposals.id=applications.proposal_id WHERE applications.id=?",
   )
     .bind(id)
     .first<Record<string, unknown>>();
@@ -213,6 +237,96 @@ app.post("/api/users", async (c) => {
   }
   return c.json({ ok: true }, 201);
 });
+app.patch("/api/users/:id", async (c) => {
+  if (!admin(c.get("user"))) return c.json({ error: "Terlarang" }, 403);
+  const target = await c.env.DB.prepare("SELECT id,role,email,active FROM users WHERE id=?")
+    .bind(c.req.param("id"))
+    .first<{ id: string; role: string; email: string; active: number }>();
+  if (!target) return c.json({ error: "Pengguna tidak ditemukan" }, 404);
+  if (target.role !== "user") return c.json({ error: "Admin utama tidak dapat diubah di sini" }, 403);
+  const body = await readJson(c.req.raw);
+  const name = typeof body?.name === "string" ? body.name.trim() : "";
+  const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
+  const password = body?.password === undefined ? "" : String(body.password);
+  const active = body?.active;
+  if (!name || name.length > 100 || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || typeof active !== "boolean" || (password && !validPassword(password)))
+    return c.json({ error: "Nama, email, status, atau kata sandi tidak valid" }, 400);
+  const revoke = email !== target.email || Number(active) !== target.active || !!password;
+  const statements = [c.env.DB.prepare(
+    "UPDATE users SET name=?,email=?,password_hash=COALESCE(?,password_hash),active=? WHERE id=? AND role='user'",
+  ).bind(name, email, password ? await passwordHash(password) : null, Number(active), target.id)];
+  if (revoke) statements.push(c.env.DB.prepare("UPDATE sessions SET revoked_at=? WHERE user_id=?").bind(iso(), target.id));
+  try {
+    await c.env.DB.batch(statements);
+  } catch {
+    return c.json({ error: "Email sudah digunakan" }, 409);
+  }
+  return c.json({ ok: true });
+});
+app.delete("/api/users/:id", async (c) => {
+  if (!admin(c.get("user"))) return c.json({ error: "Terlarang" }, 403);
+  const target = await c.env.DB.prepare("SELECT id,role,active FROM users WHERE id=?")
+    .bind(c.req.param("id"))
+    .first<{ id: string; role: string; active: number }>();
+  if (!target) return c.json({ error: "Pengguna tidak ditemukan" }, 404);
+  if (target.role !== "user") return c.json({ error: "Admin utama tidak dapat dihapus" }, 403);
+  if (!target.active) return c.json({ error: "Akun sudah dinonaktifkan" }, 409);
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE users SET active=0 WHERE id=? AND role='user'").bind(target.id),
+    c.env.DB.prepare("UPDATE sessions SET revoked_at=? WHERE user_id=?").bind(iso(), target.id),
+  ]);
+  return c.json({ ok: true });
+});
+type ProposalState = { status: string; starts_on: string | null; ends_on: string | null };
+function todayMakassar() {
+  return new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+function effectiveProposalStatus(proposal: ProposalState, today = todayMakassar()) {
+  if (proposal.status !== "scheduled") return proposal.status;
+  if (!proposal.starts_on || !proposal.ends_on) return "closed";
+  if (today < proposal.starts_on) return "scheduled";
+  if (today > proposal.ends_on) return "closed";
+  return "active";
+}
+function proposalInput(body: Record<string, unknown> | null) {
+  const name = typeof body?.name === "string" ? body.name.trim() : "";
+  const description = typeof body?.description === "string" ? body.description.trim() : "";
+  const status = body?.status;
+  const startsOn = status === "scheduled" && typeof body?.starts_on === "string" ? body.starts_on.trim() : null;
+  const endsOn = status === "scheduled" && typeof body?.ends_on === "string" ? body.ends_on.trim() : null;
+  if (!name || name.length > 180 || description.length > 2000 || !["active", "closed", "scheduled"].includes(status as string)) return null;
+  if (status === "scheduled" && (!startsOn || !endsOn || !validDate(startsOn) || !validDate(endsOn) || startsOn > endsOn)) return null;
+  return { name, description, status: status as string, startsOn, endsOn };
+}
+app.get("/api/proposals", async (c) => {
+  const rows = (await c.env.DB.prepare("SELECT id,name,description,status,starts_on,ends_on,created_at FROM proposals").all<ProposalState & { id: string; name: string }>()).results;
+  const proposals = rows.map((row) => ({ ...row, effective_status: effectiveProposalStatus(row) }));
+  const order: Record<string, number> = { active: 0, scheduled: 1, closed: 2 };
+  proposals.sort((a, b) => order[a.effective_status] - order[b.effective_status] || a.name.localeCompare(b.name, "id"));
+  return c.json(proposals);
+});
+app.post("/api/proposals", async (c) => {
+  if (!admin(c.get("user"))) return c.json({ error: "Terlarang" }, 403);
+  const data = proposalInput(await readJson(c.req.raw));
+  if (!data) return c.json({ error: "Data atau rentang tanggal proposal tidak valid" }, 400);
+  const id = crypto.randomUUID();
+  await c.env.DB.prepare("INSERT INTO proposals (id,name,description,status,starts_on,ends_on) VALUES (?,?,?,?,?,?)")
+    .bind(id, data.name, data.description, data.status, data.startsOn, data.endsOn)
+    .run();
+  return c.json({ id }, 201);
+});
+app.patch("/api/proposals/:id", async (c) => {
+  if (!admin(c.get("user"))) return c.json({ error: "Terlarang" }, 403);
+  const target = await c.env.DB.prepare("SELECT id FROM proposals WHERE id=?")
+    .bind(c.req.param("id")).first();
+  if (!target) return c.json({ error: "Proposal tidak ditemukan" }, 404);
+  const data = proposalInput(await readJson(c.req.raw));
+  if (!data) return c.json({ error: "Data atau rentang tanggal proposal tidak valid" }, 400);
+  await c.env.DB.prepare("UPDATE proposals SET name=?,description=?,status=?,starts_on=?,ends_on=?,updated_at=? WHERE id=?")
+    .bind(data.name, data.description, data.status, data.startsOn, data.endsOn, iso(), c.req.param("id"))
+    .run();
+  return c.json({ ok: true });
+});
 app.get("/api/entities", async (c) =>
   c.json(
     (await c.env.DB.prepare("SELECT * FROM entities ORDER BY name").all())
@@ -240,7 +354,7 @@ app.post("/api/entities", async (c) => {
 });
 app.get("/api/applications", async (c) => {
   const user = c.get("user");
-  const sql = `SELECT applications.*, entities.name AS entity_name FROM applications JOIN entities ON entities.id=applications.entity_id ${admin(user) ? "" : "WHERE owner_user_id=?"} ORDER BY applications.created_at DESC`;
+  const sql = `SELECT applications.*, entities.name AS entity_name, proposals.name AS proposal_name, realizations.amount_idr AS realized_amount_idr FROM applications JOIN entities ON entities.id=applications.entity_id LEFT JOIN proposals ON proposals.id=applications.proposal_id LEFT JOIN realizations ON realizations.application_id=applications.id ${admin(user) ? "" : "WHERE owner_user_id=?"} ORDER BY applications.created_at DESC`;
   return c.json(
     (
       await c.env.DB.prepare(sql)
@@ -261,11 +375,18 @@ app.post("/api/applications", async (c) => {
   const received = safeText(b?.proposal_received_at, 10);
   if (received && !validDate(received))
     return c.json({ error: "Tanggal proposal tidak valid" }, 400);
+  const proposalId = typeof b?.proposal_id === "string" ? b.proposal_id.trim() : "";
+  if (b?.proposal_id !== undefined) {
+    const proposal = await c.env.DB.prepare("SELECT status,starts_on,ends_on FROM proposals WHERE id=?")
+      .bind(proposalId).first<ProposalState>();
+    if (!proposal || effectiveProposalStatus(proposal) !== "active")
+      return c.json({ error: "Proposal tidak aktif atau tidak ditemukan" }, 400);
+  }
   const id = crypto.randomUUID();
   await c.env.DB.prepare(
-    "INSERT INTO applications (id,entity_id,owner_user_id,proposal_received_at) VALUES (?,?,?,?)",
+    "INSERT INTO applications (id,entity_id,owner_user_id,proposal_received_at,proposal_id) VALUES (?,?,?,?,?)",
   )
-    .bind(id, entityId, c.get("user").id, received || null)
+    .bind(id, entityId, c.get("user").id, received || null, proposalId || null)
     .run();
   return c.json({ id }, 201);
 });

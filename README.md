@@ -1,6 +1,6 @@
-# Anggaran Dashboard
+# My-Anggaran
 
-Aplikasi mobile first untuk proposal sumbangan dan pengajuan, dengan dashboard admin utama, admin user, revisi berkas, timeline, tiga tahap follow up, realisasi, serta PWA. Berdasarkan `/home/mardommah/Downloads/Rencana Aplikasi yang Masuk.xlsx`.
+Aplikasi mobile first untuk katalog proposal dan pengajuan, dengan dashboard admin utama, admin user, revisi berkas, timeline, tiga tahap follow up, realisasi, serta PWA. Admin utama membuat proposal aktif, tutup, atau terjadwal; pengguna memilih proposal aktif saat membuat pengajuan. Berdasarkan `/home/mardommah/Downloads/Rencana Aplikasi yang Masuk.xlsx`.
 
 ## Stack
 
@@ -13,11 +13,11 @@ Bun, Svelte 5, Vite, Tailwind 4, Hono, Cloudflare Workers, D1, Cloudflare Images
 3. `make db-local`
 4. `make dev` lalu buka `http://localhost:5173`.
 5. Di terminal lain, `make admin-init`. Email bawaan `admin@anggaran.local`; pilih kata sandi sendiri, minimal 8 karakter berisi huruf, angka, dan simbol. Isi `ADMIN_SETUP_KEY` yang sama. Endpoint setup hanya bekerja saat tabel pengguna kosong.
-6. Masuk sebagai admin utama, buat akun admin user di menu Pengguna. Ganti kata sandi admin dengan `make admin-password`; perintah meminta sandi lama dan baru tanpa menampilkan input. Semua sesi akun itu dicabut.
+6. Masuk sebagai admin utama, buat katalog di menu Proposal dan akun admin user di menu Pengguna. Ganti kata sandi admin dengan `make admin-password`; perintah meminta sandi lama dan baru tanpa menampilkan input. Semua sesi akun itu dicabut.
 
 Jalankan `make test` untuk unit test dan integrasi API, serta `make check` untuk pemeriksaan tipe dan build. Setelah migrasi berubah, terapkan migrasi baru pada database lokal yang sesuai sebelum mencoba login.
 
-`APP_URL` dapat menunjuk endpoint Worker lain saat menjalankan `make admin-init` atau `make admin-password`. Simpan setup key produksi sebagai Wrangler secret, jangan di repositori. Jangan jalankan setup pada URL yang tidak tepercaya.
+`APP_URL` dapat menunjuk endpoint Worker atau Pages saat menjalankan `make admin-init`, `make admin-password`, atau `make admin-email`. Untuk mengganti email login admin produksi, jalankan `APP_URL=https://my-proposal-dob.pages.dev make admin-email`; masukkan email saat ini, kata sandi, lalu email baru. Semua sesi admin dicabut setelah perubahan. Simpan setup key produksi sebagai Wrangler secret, jangan di repositori. Jangan jalankan setup pada URL yang tidak tepercaya.
 
 Jangan beri awalan `VITE_` pada kredensial: variabel berawalan itu dapat masuk ke bundle frontend. D1, R2, dan Images memakai binding di `wrangler.jsonc`, tanpa kata sandi atau token API di `.env`.
 

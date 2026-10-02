@@ -1,7 +1,6 @@
 <script lang="ts">
   export let email: string;
   export let password: string;
-  export let error: string;
   export let busy: boolean;
   export let login: () => Promise<void>;
 </script>
@@ -15,7 +14,7 @@
     }}
   >
     <div>
-      <img src="/logo.svg" alt="Anggaran" class="w-48 h-auto mb-5" />
+      <img src="/logo.svg" alt="My-Anggaran" class="w-48 h-auto mb-5" />
       <h1 class="text-2xl font-bold mt-1">Masuk</h1>
       <p class="muted mt-1">
         Kelola proposal dan anggaran dalam satu tempat.
@@ -35,7 +34,7 @@
         required
         autocomplete="current-password"
       /></label
-    >{#if error}<p class="error" role="alert">{error}</p>{/if}<button
+    ><button
       class="btn tap w-full"
       disabled={busy}>Masuk</button
     >

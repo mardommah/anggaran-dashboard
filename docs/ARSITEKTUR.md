@@ -19,14 +19,15 @@ Browser menjalankan SPA Svelte/Vite/Tailwind. Worker menyajikan aset statis dan 
 | `users` | id, email unik, password_hash, role, active, created_at |
 | `sessions` | id, user_id, token_hash, expires_at, revoked_at |
 | `entities` | id, name, type, address, pic_phone, target_year, created_at |
-| `applications` | id, entity_id, owner_user_id, proposal_received_at, officer_user_id, status, revision_no, version, created_at, updated_at |
+| `proposals` | id, name, description, status, starts_on, ends_on, created_at, updated_at |
+| `applications` | id, entity_id, proposal_id, owner_user_id, proposal_received_at, officer_user_id, status, revision_no, version, created_at, updated_at |
 | `follow_ups` | id, application_id, stage (1–3), occurred_at, note, actor_user_id |
 | `decisions` | id, application_id, revision_no, decision, reason, actor_user_id, created_at |
 | `attachments` | id, application_id, revision_no, purpose, object_key, mime_type, byte_size, uploaded_by, created_at |
 | `realizations` | id, application_id, amount_idr, occurred_at, confirmed_by, created_at |
 | `events` | id, application_id, actor_user_id, kind, from_status, to_status, revision_no, note, created_at |
 
-`entities` menyimpan daftar target, termasuk yang belum menerima proposal. `applications` mewakili proposal/pengajuan; jika dua alur ternyata punya data dan aturan berbeda, pisahkan menjadi dua jenis/tabel saat definisi bisnis final. Indeks: `applications(owner_user_id,status)`, `applications(entity_id,proposal_received_at)`, `events(application_id,created_at)`, `follow_ups(application_id,stage)`. Cegah duplikasi tahap follow up per pengajuan bila hanya satu catatan per tahap yang diinginkan.
+`entities` menyimpan daftar target, termasuk yang belum menerima proposal. `proposals` adalah katalog yang dikelola admin utama. Status `scheduled` aktif otomatis dari `starts_on` sampai `ends_on` menurut zona Asia/Makassar, termasuk kedua tanggalnya. Proposal tutup atau belum buka tidak dapat dipilih untuk pengajuan baru; draf lama tetap tersimpan. `applications.proposal_id` boleh kosong untuk data lama. Indeks: `applications(owner_user_id,status)`, `applications(entity_id,proposal_received_at)`, `applications(proposal_id)`, `events(application_id,created_at)`, `follow_ups(application_id,stage)`.
 
 ## API awal
 
