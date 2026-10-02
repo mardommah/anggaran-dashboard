@@ -1,0 +1,3 @@
+# Rahasia Worker lokal. Salin ke .dev.vars dan ganti nilainya.
+# Gunakan nilai acak panjang; jangan commit .dev.vars.
+ADMIN_SETUP_KEY=replace-with-long-random-secret

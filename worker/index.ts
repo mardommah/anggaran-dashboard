@@ -1,0 +1,599 @@
+import { Hono } from "hono";
+import type { Env, User, Vars } from "./types";
+import {
+  MAX_IMAGE,
+  safeText,
+  iso,
+  hex,
+  sha,
+  passwordHash,
+  verifyPassword,
+  validPassword,
+  validDate,
+  readJson,
+  originOk,
+  imageType,
+} from "./security";
+import { transition } from "./transitions";
+import { optimizeImage } from "./images";
+import { withinRateLimit } from "./rate-limit";
+
+export const app = new Hono<{ Bindings: Env; Variables: Vars }>();
+app.use("/api/*", async (c, next) => {
+  if (
+    !["GET", "HEAD", "OPTIONS"].includes(c.req.method) &&
+    !originOk(c.req.raw)
+  )
+    return c.json({ error: "Origin tidak diizinkan" }, 403);
+  c.header("Cache-Control", "no-store");
+  await next();
+});
+app.post("/api/setup", async (c) => {
+  if (!await withinRateLimit(c.env.DB, 'setup', c.req.header('CF-Connecting-IP') || 'unknown', 5)) return c.json({ error: 'Terlalu banyak percobaan' }, 429);
+  const body = await readJson(c.req.raw);
+  if (
+    !body ||
+    !c.env.ADMIN_SETUP_KEY ||
+    c.req.header("x-setup-key") !== c.env.ADMIN_SETUP_KEY
+  )
+    return c.json({ error: "Tidak diizinkan" }, 403);
+  const existing = await c.env.DB.prepare(
+    "SELECT id FROM users LIMIT 1",
+  ).first();
+  if (existing) return c.json({ error: "Admin sudah dibuat" }, 409);
+  const email = safeText(body.email, 254).toLowerCase(),
+    name = safeText(body.name, 100),
+    password = String(body.password || "");
+  if (!email.includes("@") || !name || !validPassword(password))
+    return c.json(
+      {
+        error:
+          "Nama, email, dan kata sandi minimal 8 karakter berisi huruf, angka, simbol wajib",
+      },
+      400,
+    );
+  await c.env.DB.prepare(
+    "INSERT INTO users (id,email,name,password_hash,role) VALUES (?,?,?,?,?)",
+  )
+    .bind(
+      crypto.randomUUID(),
+      email,
+      name,
+      await passwordHash(password),
+      "admin",
+    )
+    .run();
+  return c.json({ ok: true }, 201);
+});
+app.post("/api/login", async (c) => {
+  if (!await withinRateLimit(c.env.DB, 'login', c.req.header('CF-Connecting-IP') || 'unknown', 20)) return c.json({ error: 'Terlalu banyak percobaan, tunggu satu menit' }, 429);
+  const body = await readJson(c.req.raw);
+  const email = safeText(body?.email, 254).toLowerCase(),
+    password = String(body?.password || "");
+  const row = await c.env.DB.prepare(
+    "SELECT * FROM users WHERE email=? AND active=1",
+  )
+    .bind(email)
+    .first<Record<string, unknown>>();
+  if (!row || !(await verifyPassword(password, String(row.password_hash))))
+    return c.json({ error: "Email atau kata sandi salah" }, 401);
+  const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+  const expires = new Date(Date.now() + 7 * 86400000).toISOString();
+  await c.env.DB.prepare(
+    "INSERT INTO sessions (id,user_id,token_hash,expires_at) VALUES (?,?,?,?)",
+  )
+    .bind(crypto.randomUUID(), row.id, await sha(token), expires)
+    .run();
+  c.header(
+    "Set-Cookie",
+    `session=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=604800`,
+  );
+  return c.json({
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    role: row.role,
+  });
+});
+app.use("/api/*", async (c, next) => {
+  const token = /(?:^|; )session=([^;]+)/.exec(
+    c.req.header("cookie") || "",
+  )?.[1];
+  if (!token) return c.json({ error: "Harus masuk" }, 401);
+  const row = await c.env.DB.prepare(
+    `SELECT users.id,users.email,users.name,users.role FROM sessions JOIN users ON users.id=sessions.user_id WHERE sessions.token_hash=? AND sessions.revoked_at IS NULL AND sessions.expires_at>? AND users.active=1`,
+  )
+    .bind(await sha(token), iso())
+    .first<User>();
+  if (!row) return c.json({ error: "Sesi berakhir" }, 401);
+  c.set("user", row);
+  await next();
+});
+app.get("/api/me", (c) => c.json(c.get("user")));
+app.post("/api/logout", async (c) => {
+  const token = /(?:^|; )session=([^;]+)/.exec(
+    c.req.header("cookie") || "",
+  )?.[1];
+  if (token)
+    await c.env.DB.prepare(
+      "UPDATE sessions SET revoked_at=? WHERE token_hash=?",
+    )
+      .bind(iso(), await sha(token))
+      .run();
+  c.header(
+    "Set-Cookie",
+    "session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0",
+  );
+  return c.json({ ok: true });
+});
+app.post("/api/change-password", async (c) => {
+  const b = await readJson(c.req.raw),
+    current = String(b?.current || ""),
+    password = String(b?.password || "");
+  if (!validPassword(password))
+    return c.json(
+      {
+        error: "Kata sandi baru minimal 8 karakter berisi huruf, angka, simbol",
+      },
+      400,
+    );
+  const user = c.get("user");
+  const row = await c.env.DB.prepare(
+    "SELECT password_hash FROM users WHERE id=?",
+  )
+    .bind(user.id)
+    .first<{ password_hash: string }>();
+  if (!row || !(await verifyPassword(current, row.password_hash)))
+    return c.json({ error: "Kata sandi saat ini salah" }, 403);
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE users SET password_hash=? WHERE id=?").bind(
+      await passwordHash(password),
+      user.id,
+    ),
+    c.env.DB.prepare("UPDATE sessions SET revoked_at=? WHERE user_id=?").bind(
+      iso(),
+      user.id,
+    ),
+  ]);
+  c.header(
+    "Set-Cookie",
+    "session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0",
+  );
+  return c.json({ ok: true });
+});
+const admin = (user: User) => user.role === "admin";
+async function application(
+  c: { env: Env; get: (key: "user") => User },
+  id: string,
+) {
+  const row = await c.env.DB.prepare(
+    "SELECT applications.*, entities.name AS entity_name FROM applications JOIN entities ON entities.id=applications.entity_id WHERE applications.id=?",
+  )
+    .bind(id)
+    .first<Record<string, unknown>>();
+  return row && (admin(c.get("user")) || row.owner_user_id === c.get("user").id)
+    ? row
+    : null;
+}
+app.get("/api/users", async (c) => {
+  if (!admin(c.get("user"))) return c.json({ error: "Terlarang" }, 403);
+  return c.json(
+    (
+      await c.env.DB.prepare(
+        "SELECT id,email,name,role,active FROM users ORDER BY created_at DESC",
+      ).all()
+    ).results,
+  );
+});
+app.post("/api/users", async (c) => {
+  if (!admin(c.get("user"))) return c.json({ error: "Terlarang" }, 403);
+  const b = await readJson(c.req.raw),
+    email = safeText(b?.email, 254).toLowerCase(),
+    name = safeText(b?.name, 100),
+    password = String(b?.password || "");
+  if (!email.includes("@") || !name || !validPassword(password))
+    return c.json(
+      { error: "Kata sandi minimal 8 karakter berisi huruf, angka, simbol" },
+      400,
+    );
+  try {
+    await c.env.DB.prepare(
+      "INSERT INTO users (id,email,name,password_hash,role) VALUES (?,?,?,?,?)",
+    )
+      .bind(
+        crypto.randomUUID(),
+        email,
+        name,
+        await passwordHash(password),
+        "user",
+      )
+      .run();
+  } catch {
+    return c.json({ error: "Email sudah digunakan" }, 409);
+  }
+  return c.json({ ok: true }, 201);
+});
+app.get("/api/entities", async (c) =>
+  c.json(
+    (await c.env.DB.prepare("SELECT * FROM entities ORDER BY name").all())
+      .results,
+  ),
+);
+app.post("/api/entities", async (c) => {
+  const b = await readJson(c.req.raw),
+    name = safeText(b?.name, 180);
+  if (!name) return c.json({ error: "Nama wajib" }, 400);
+  const id = crypto.randomUUID();
+  await c.env.DB.prepare(
+    "INSERT INTO entities (id,name,type,address,pic_phone,target_year) VALUES (?,?,?,?,?,?)",
+  )
+    .bind(
+      id,
+      name,
+      safeText(b?.type, 30) || "perusahaan",
+      safeText(b?.address),
+      safeText(b?.pic_phone, 30),
+      Number.isInteger(Number(b?.target_year)) ? Number(b?.target_year) : null,
+    )
+    .run();
+  return c.json({ id }, 201);
+});
+app.get("/api/applications", async (c) => {
+  const user = c.get("user");
+  const sql = `SELECT applications.*, entities.name AS entity_name FROM applications JOIN entities ON entities.id=applications.entity_id ${admin(user) ? "" : "WHERE owner_user_id=?"} ORDER BY applications.created_at DESC`;
+  return c.json(
+    (
+      await c.env.DB.prepare(sql)
+        .bind(...(admin(user) ? [] : [user.id]))
+        .all()
+    ).results,
+  );
+});
+app.post("/api/applications", async (c) => {
+  const b = await readJson(c.req.raw),
+    entityId = safeText(b?.entity_id, 36);
+  if (
+    !(await c.env.DB.prepare("SELECT id FROM entities WHERE id=?")
+      .bind(entityId)
+      .first())
+  )
+    return c.json({ error: "Entitas tidak ditemukan" }, 400);
+  const received = safeText(b?.proposal_received_at, 10);
+  if (received && !validDate(received))
+    return c.json({ error: "Tanggal proposal tidak valid" }, 400);
+  const id = crypto.randomUUID();
+  await c.env.DB.prepare(
+    "INSERT INTO applications (id,entity_id,owner_user_id,proposal_received_at) VALUES (?,?,?,?)",
+  )
+    .bind(id, entityId, c.get("user").id, received || null)
+    .run();
+  return c.json({ id }, 201);
+});
+app.get("/api/applications/:id", async (c) => {
+  const row = await application(c, c.req.param("id"));
+  if (!row) return c.json({ error: "Tidak ditemukan" }, 404);
+  const [events, attachments, followUps, realizations] = await Promise.all([
+    c.env.DB.prepare(
+      "SELECT * FROM events WHERE application_id=? ORDER BY rowid",
+    )
+      .bind(row.id)
+      .all(),
+    c.env.DB.prepare(
+      "SELECT id,purpose,mime_type,byte_size,revision_no,created_at FROM attachments WHERE application_id=? ORDER BY created_at",
+    )
+      .bind(row.id)
+      .all(),
+    c.env.DB.prepare(
+      "SELECT * FROM follow_ups WHERE application_id=? ORDER BY stage",
+    )
+      .bind(row.id)
+      .all(),
+    c.env.DB.prepare(
+      "SELECT * FROM realizations WHERE application_id=? ORDER BY occurred_at",
+    )
+      .bind(row.id)
+      .all(),
+  ]);
+  return c.json({
+    ...row,
+    events: events.results,
+    attachments: attachments.results,
+    followUps: followUps.results,
+    realizations: realizations.results,
+  });
+});
+app.patch("/api/applications/:id", async (c) => {
+  const row = await application(c, c.req.param("id"));
+  if (!row) return c.json({ error: "Tidak ditemukan" }, 404);
+  if (row.status !== "draft")
+    return c.json({ error: "Hanya draf dapat diubah" }, 409);
+  const b = await readJson(c.req.raw),
+    date = safeText(b?.proposal_received_at, 10);
+  if (date && !validDate(date))
+    return c.json({ error: "Tanggal proposal tidak valid" }, 400);
+  await c.env.DB.prepare(
+    "UPDATE applications SET proposal_received_at=?,version=version+1,updated_at=? WHERE id=?",
+  )
+    .bind(date || null, iso(), row.id)
+    .run();
+  return c.json({ ok: true });
+});
+app.post("/api/applications/:id/submit", async (c) => {
+  const row = await application(c, c.req.param("id"));
+  if (!row) return c.json({ error: "Tidak ditemukan" }, 404);
+  if (row.status !== "draft")
+    return c.json({ error: "Status tidak sesuai" }, 409);
+  if (!row.proposal_received_at)
+    return c.json({ error: "Tanggal proposal masuk wajib" }, 400);
+  const files = await c.env.DB.prepare(
+    "SELECT COUNT(*) AS count FROM attachments WHERE application_id=? AND revision_no=?",
+  )
+    .bind(row.id, row.revision_no)
+    .first<{ count: number }>();
+  if (!files?.count)
+    return c.json({ error: "Unggah bukti proposal dahulu" }, 400);
+  if (
+    !(await transition(
+      c.env.DB,
+      c.get("user").id,
+      String(row.id),
+      "draft",
+      "submitted",
+      "Pengajuan dikirim",
+      Number(row.revision_no),
+      Number(row.version),
+    ))
+  )
+    return c.json({ error: "Data berubah, muat ulang" }, 409);
+  return c.json({ ok: true });
+});
+app.post("/api/applications/:id/decision", async (c) => {
+  if (!admin(c.get("user"))) return c.json({ error: "Terlarang" }, 403);
+  const row = await application(c, c.req.param("id")),
+    b = await readJson(c.req.raw);
+  if (!row) return c.json({ error: "Tidak ditemukan" }, 404);
+  const decision = safeText(b?.decision, 30),
+    reason = safeText(b?.reason, 1000);
+  if (
+    row.status !== "submitted" ||
+    !["approved", "rejected", "revision_requested"].includes(decision)
+  )
+    return c.json({ error: "Keputusan tidak valid" }, 409);
+  if (decision !== "approved" && !reason)
+    return c.json({ error: "Alasan wajib" }, 400);
+  if (
+    !(await transition(
+      c.env.DB,
+      c.get("user").id,
+      String(row.id),
+      "submitted",
+      decision,
+      reason,
+      Number(row.revision_no),
+      Number(row.version),
+      decision,
+    ))
+  )
+    return c.json({ error: "Data berubah, muat ulang" }, 409);
+  return c.json({ ok: true });
+});
+app.post("/api/applications/:id/resubmit", async (c) => {
+  const row = await application(c, c.req.param("id"));
+  if (!row) return c.json({ error: "Tidak ditemukan" }, 404);
+  if (row.status !== "revision_requested")
+    return c.json({ error: "Revisi tidak diminta" }, 409);
+  const nextRevision = Number(row.revision_no) + 1;
+  const files = await c.env.DB.prepare(
+    "SELECT COUNT(*) AS count FROM attachments WHERE application_id=? AND revision_no=?",
+  )
+    .bind(row.id, nextRevision)
+    .first<{ count: number }>();
+  if (!files?.count)
+    return c.json({ error: "Unggah berkas revisi dahulu" }, 400);
+  if (
+    !(await transition(
+      c.env.DB,
+      c.get("user").id,
+      String(row.id),
+      "revision_requested",
+      "submitted",
+      "Revisi dikirim",
+      nextRevision,
+      Number(row.version),
+    ))
+  )
+    return c.json({ error: "Data berubah, muat ulang" }, 409);
+  return c.json({ ok: true });
+});
+app.post("/api/applications/:id/attachments", async (c) => {
+  if (!await withinRateLimit(c.env.DB, 'upload', c.get('user').id, 30)) return c.json({ error: 'Terlalu banyak unggahan, tunggu satu menit' }, 429);
+  const row = await application(c, c.req.param("id"));
+  if (!row) return c.json({ error: "Tidak ditemukan" }, 404);
+  const purpose =
+    safeText(c.req.header("x-attachment-purpose"), 50) || "proposal";
+  const regular =
+    ["draft", "revision_requested"].includes(String(row.status)) &&
+    (purpose === "proposal" || purpose === "revisi");
+  const realizationProof =
+    purpose === "realisasi" &&
+    admin(c.get("user")) &&
+    row.status === "approved";
+  if (!regular && !realizationProof)
+    return c.json({ error: "Lampiran tidak dapat diubah" }, 409);
+  if (Number(c.req.header("content-length") || 0) > MAX_IMAGE + 100_000)
+    return c.json({ error: "Maksimum 5 MB" }, 413);
+  const form = await c.req.formData(),
+    file = form.get("file");
+  if (!(file instanceof File) || file.size > MAX_IMAGE || file.size < 16)
+    return c.json({ error: "Gambar wajib, maksimum 5 MB" }, 413);
+  const bytes = new Uint8Array(await file.arrayBuffer()),
+    mime = imageType(bytes);
+  if (!mime)
+    return c.json(
+      { error: "Gunakan JPEG, PNG, atau WebP setelah konversi" },
+      415,
+    );
+  let optimized: Uint8Array;
+  try {
+    optimized = await optimizeImage(c.env.IMAGES, bytes);
+  } catch {
+    return c.json({ error: "Gambar tidak dapat diproses atau dikompresi" }, 415);
+  }
+  const id = crypto.randomUUID(),
+    key = `${row.id}/${id}`;
+  await c.env.UPLOADS.put(key, optimized, { httpMetadata: { contentType: "image/jpeg" } });
+  const revision =
+    Number(row.revision_no) + (row.status === "revision_requested" ? 1 : 0);
+  try {
+    const inserted = await c.env.DB.prepare(
+      "INSERT INTO attachments (id,application_id,revision_no,purpose,object_key,mime_type,byte_size,uploaded_by) SELECT ?,?,?,?,?,?,?,? FROM applications WHERE id=? AND status=? AND version=?",
+    )
+      .bind(
+        id,
+        row.id,
+        revision,
+        purpose,
+        key,
+        "image/jpeg",
+        optimized.byteLength,
+        c.get("user").id,
+        row.id,
+        row.status,
+        row.version,
+      )
+      .run();
+    if (!inserted.meta.changes) {
+      await c.env.UPLOADS.delete(key);
+      return c.json({ error: "Data berubah, muat ulang" }, 409);
+    }
+  } catch (error) {
+    await c.env.UPLOADS.delete(key);
+    throw error;
+  }
+  return c.json({ id }, 201);
+});
+app.get("/api/attachments/:id", async (c) => {
+  const attachment = await c.env.DB.prepare(
+    "SELECT * FROM attachments WHERE id=?",
+  )
+    .bind(c.req.param("id"))
+    .first<Record<string, unknown>>();
+  if (!attachment || !(await application(c, String(attachment.application_id))))
+    return c.json({ error: "Tidak ditemukan" }, 404);
+  const object = await c.env.UPLOADS.get(String(attachment.object_key));
+  if (!object) return c.json({ error: "Berkas tidak ditemukan" }, 404);
+  return new Response(object.body as unknown as ReadableStream, {
+    headers: {
+      "Content-Type": String(attachment.mime_type),
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+});
+app.post("/api/applications/:id/follow-ups", async (c) => {
+  if (!admin(c.get("user"))) return c.json({ error: "Terlarang" }, 403);
+  const row = await application(c, c.req.param("id")),
+    b = await readJson(c.req.raw);
+  if (!row) return c.json({ error: "Tidak ditemukan" }, 404);
+  const stage = Number(b?.stage),
+    note = safeText(b?.note, 1000),
+    date = safeText(b?.occurred_at, 10);
+  if (![1, 2, 3].includes(stage) || !note || !validDate(date))
+    return c.json({ error: "Tahap, tanggal, dan catatan wajib" }, 400);
+  if (row.status === "draft")
+    return c.json({ error: "Proposal belum dikirim" }, 409);
+  if (
+    stage > 1 &&
+    !(await c.env.DB.prepare(
+      "SELECT id FROM follow_ups WHERE application_id=? AND stage=?",
+    )
+      .bind(row.id, stage - 1)
+      .first())
+  )
+    return c.json({ error: "Tahap sebelumnya belum dicatat" }, 409);
+  try {
+    await c.env.DB.prepare(
+      "INSERT INTO follow_ups (id,application_id,stage,occurred_at,note,actor_user_id) VALUES (?,?,?,?,?,?)",
+    )
+      .bind(crypto.randomUUID(), row.id, stage, date, note, c.get("user").id)
+      .run();
+  } catch {
+    return c.json({ error: "Tahap follow up sudah ada" }, 409);
+  }
+  return c.json({ ok: true }, 201);
+});
+app.post("/api/applications/:id/realizations", async (c) => {
+  if (!admin(c.get("user"))) return c.json({ error: "Terlarang" }, 403);
+  const row = await application(c, c.req.param("id")),
+    b = await readJson(c.req.raw);
+  if (!row) return c.json({ error: "Tidak ditemukan" }, 404);
+  const amount = Number(b?.amount_idr),
+    date = safeText(b?.occurred_at, 10);
+  if (!Number.isSafeInteger(amount) || amount < 0 || !validDate(date))
+    return c.json({ error: "Nominal atau tanggal tidak valid" }, 400);
+  if (row.status !== "approved")
+    return c.json({ error: "Pengajuan belum disetujui" }, 409);
+  const proof = await c.env.DB.prepare(
+    "SELECT id FROM attachments WHERE application_id=? AND purpose='realisasi' LIMIT 1",
+  )
+    .bind(row.id)
+    .first();
+  if (!proof) return c.json({ error: "Unggah bukti realisasi dahulu" }, 400);
+  try {
+    await c.env.DB.prepare(
+      "INSERT INTO realizations (id,application_id,amount_idr,occurred_at,confirmed_by) VALUES (?,?,?,?,?)",
+    )
+      .bind(crypto.randomUUID(), row.id, amount, date, c.get("user").id)
+      .run();
+  } catch {
+    return c.json({ error: "Realisasi sudah dicatat" }, 409);
+  }
+  return c.json({ ok: true }, 201);
+});
+app.get("/api/dashboard", async (c) => {
+  if (!admin(c.get("user"))) return c.json({ error: "Terlarang" }, 403);
+  const totals = await c.env.DB.prepare(
+    `SELECT
+    (SELECT COALESCE(SUM(amount_idr),0) FROM realizations) AS total_idr,
+    (SELECT COUNT(DISTINCT entity_id) FROM applications WHERE proposal_received_at IS NOT NULL) AS proposals,
+    (SELECT COUNT(*) FROM entities WHERE id NOT IN (SELECT entity_id FROM applications WHERE proposal_received_at IS NOT NULL)) AS pending,
+    (SELECT COUNT(DISTINCT a.entity_id) FROM applications a JOIN realizations r ON r.application_id=a.id WHERE r.amount_idr>0) AS donors`,
+  ).first();
+  const followUps = (
+    await c.env.DB.prepare(
+      "SELECT stage,COUNT(DISTINCT a.entity_id) AS count FROM follow_ups f JOIN applications a ON a.id=f.application_id GROUP BY stage",
+    ).all()
+  ).results;
+  const [donors, proposals, pending, followUpLists] = await Promise.all([
+    c.env.DB.prepare(
+      "SELECT e.id,e.name,SUM(r.amount_idr) AS amount_idr FROM entities e JOIN applications a ON a.entity_id=e.id JOIN realizations r ON r.application_id=a.id GROUP BY e.id,e.name HAVING SUM(r.amount_idr)>0 ORDER BY amount_idr DESC",
+    ).all(),
+    c.env.DB.prepare(
+      "SELECT DISTINCT e.id,e.name FROM entities e JOIN applications a ON a.entity_id=e.id WHERE a.proposal_received_at IS NOT NULL ORDER BY e.name",
+    ).all(),
+    c.env.DB.prepare(
+      "SELECT e.id,e.name FROM entities e WHERE e.id NOT IN (SELECT entity_id FROM applications WHERE proposal_received_at IS NOT NULL) ORDER BY e.name",
+    ).all(),
+    c.env.DB.prepare(
+      "SELECT DISTINCT f.stage,e.id,e.name FROM follow_ups f JOIN applications a ON a.id=f.application_id JOIN entities e ON e.id=a.entity_id ORDER BY f.stage,e.name",
+    ).all(),
+  ]);
+  return c.json({
+    ...totals,
+    followUps,
+    lists: {
+      donors: donors.results,
+      proposals: proposals.results,
+      pending: pending.results,
+      followUps: followUpLists.results,
+    },
+  });
+});
+app.onError((error, c) => {
+  console.error(JSON.stringify({ event: "api_error", message: error.message }));
+  return c.json({ error: "Kesalahan server" }, 500);
+});
+export default {
+  fetch: (request: Request, env: Env, ctx: ExecutionContext) =>
+    app.fetch(request, env, ctx),
+};
