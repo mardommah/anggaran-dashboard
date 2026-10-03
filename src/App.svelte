@@ -432,12 +432,13 @@
       </div>
       {#each me.role === "admin" ? adminTabs : userTabs as item}<button
           class="text-left tap rounded-lg px-3 flex items-center gap-3 {tab === item
-            ? 'bg-brand-700 text-white shadow-sm border-l-[3px] border-accent'
+            ? 'bg-accent text-brand-950 font-semibold shadow-sm'
             : 'text-brand-200 hover:bg-brand-800'}"
+          aria-current={tab === item ? "page" : undefined}
           onclick={() => selectTab(item)}
           ><NavIcon name={item} />{navigation[item]}</button
         >{/each}
-      <div class="mt-auto text-sm border-t border-brand-700 pt-4">{#if me.role === "admin"}<button type="button" class="text-left w-full rounded-lg p-2 hover:bg-brand-800" onclick={() => selectTab("account")} aria-label="Buka akun admin"><span class="inline-block rounded-full bg-brand-700 px-2 py-0.5 text-xs font-bold mb-2">Admin Utama</span><p class="font-semibold break-words">{me.name}</p><p class="text-brand-200 break-all">{me.email}</p></button>{:else}<span class="inline-block rounded-full bg-brand-700 px-2 py-0.5 text-xs font-bold mb-2">Akun Pengguna</span><p class="font-semibold break-words">{me.name}</p><p class="text-brand-200 break-all">{me.email}</p>{/if}</div>
+      <div class="mt-auto text-sm border-t border-brand-700 pt-4">{#if me.role === "admin"}<button type="button" class="text-left w-full rounded-lg p-2 {tab === 'account' ? 'bg-accent text-brand-950' : 'hover:bg-brand-800'}" onclick={() => selectTab("account")} aria-label="Buka akun admin" aria-current={tab === "account" ? "page" : undefined}><span class="inline-block rounded-full px-2 py-0.5 text-xs font-bold mb-2 {tab === 'account' ? 'bg-brand-950 text-white' : 'bg-brand-700'}">Admin Utama</span><p class="font-semibold break-words">{me.name}</p><p class="break-all {tab === 'account' ? 'text-brand-950' : 'text-brand-200'}">{me.email}</p></button>{:else}<span class="inline-block rounded-full bg-brand-700 px-2 py-0.5 text-xs font-bold mb-2">Akun Pengguna</span><p class="font-semibold break-words">{me.name}</p><p class="text-brand-200 break-all">{me.email}</p>{/if}</div>
       <button class="text-left tap" onclick={logout}>Keluar</button>
     </aside>
     <div class="flex-1 min-w-0 max-w-full">
