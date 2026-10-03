@@ -60,6 +60,8 @@
   let fromDate = "";
   let toDate = "";
   let page = 1;
+  let exporting = false;
+  let exportError = "";
   let realizationKind: "money" | "service" | "goods" = "money";
   let realizationDescription = "";
   let reviewNote = "";
@@ -149,6 +151,30 @@
   function clearFilters() {
     searchName = statusFilter = minAmount = maxAmount = fromDate = toDate = "";
     page = 1;
+  }
+  async function exportXlsx() {
+    exporting = true;
+    exportError = "";
+    try {
+      const { default: writeXlsxFile } = await import("write-excel-file/browser");
+      const rows = [
+        ["Nama instansi", "Proposal", "Pengaju", "Status", "Revisi", "Tanggal proposal", "Realisasi (Rp)"],
+        ...filteredApplications.map((proposal) => [
+          proposal.entity_name,
+          proposal.proposal_name || "Proposal lama",
+          proposal.owner_name || "",
+          currentStatus(proposal),
+          proposal.revision_no,
+          proposal.proposal_received_at ? receivedAt(proposal.proposal_received_at) : "",
+          proposal.realized_amount_idr,
+        ]),
+      ];
+      await writeXlsxFile(rows, { sheet: "Pengajuan", columns: [{ width: 32 }, { width: 32 }, { width: 28 }, { width: 36 }, { width: 10 }, { width: 22 }, { width: 20 }] }).toFile("daftar-pengajuan.xlsx");
+    } catch {
+      exportError = "Gagal mengekspor pengajuan. Coba lagi.";
+    } finally {
+      exporting = false;
+    }
   }
   onMount(() => {
     if (openCreate && !selected) {
@@ -343,8 +369,9 @@
   <section class="card !p-0 overflow-hidden">
     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-brand-100 px-5 py-4 sm:px-6">
       <div><h2 class="font-bold text-lg">Daftar pengajuan</h2><p class="text-sm muted mt-1">Pantau semua proposal yang diajukan.</p></div>
-      <div class="flex flex-wrap items-center gap-3"><span class="rounded-lg bg-brand-50 px-3 py-2 text-sm font-bold text-brand-700" role="status">{filteredApplications.length} pengajuan ditemukan</span><button class="btn tap" onclick={showCreate}>Pengajuan baru</button></div>
+      <div class="flex flex-wrap items-center gap-3"><span class="rounded-lg bg-brand-50 px-3 py-2 text-sm font-bold text-brand-700" role="status">{filteredApplications.length} pengajuan ditemukan</span><button type="button" class="btn btn-secondary tap" disabled={exporting || !filteredApplications.length} onclick={exportXlsx}>{exporting ? "Mengekspor..." : "Export to XLSX"}</button><button class="btn tap" onclick={showCreate}>Pengajuan baru</button></div>
     </div>
+    {#if exportError}<p class="px-5 pt-4 text-sm text-status-error sm:px-6" role="alert">{exportError}</p>{/if}
     <div class="space-y-3 px-5 py-5 sm:px-6">
       <h3 class="font-semibold text-sm">Cari dan filter</h3>
       <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">

@@ -27,8 +27,6 @@
   let search = "";
   let statusFilter = isAdmin ? "" : "active";
   let page = 1;
-  let exporting = false;
-  let exportError = "";
   const pageSize = 10;
   $: filtered = proposals.filter((proposal) =>
     (!search.trim() || proposal.name.toLocaleLowerCase("id").includes(search.trim().toLocaleLowerCase("id"))) &&
@@ -71,38 +69,12 @@
       ends_on: null,
     }, { thumbnail: null, background: null });
   }
-  async function exportXlsx() {
-    exporting = true;
-    exportError = "";
-    try {
-      const { default: writeXlsxFile } = await import("write-excel-file/browser");
-      const statusName = { active: "Aktif", scheduled: "Terjadwal", closed: "Nonaktif" };
-      const rows = [
-        ["Proposal", "Deskripsi", "Mulai aktif", "Selesai aktif", "Status"],
-        ...filtered.map((proposal) => [
-          proposal.name,
-          proposal.description,
-          proposal.starts_on ? dateOnly(proposal.starts_on) : "",
-          proposal.ends_on ? dateOnly(proposal.ends_on) : "",
-          statusName[proposal.effective_status],
-        ]),
-      ];
-      await writeXlsxFile(rows, { sheet: "Proposal", columns: [{ width: 32 }, { width: 60 }, { width: 18 }, { width: 18 }, { width: 16 }] }).toFile("proposal.xlsx");
-    } catch {
-      exportError = "Gagal mengekspor proposal. Coba lagi.";
-    } finally {
-      exporting = false;
-    }
-  }
 </script>
 
 <section class="card space-y-4">
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div><h2 class="font-bold">Daftar proposal</h2><p class="muted text-sm">{isAdmin ? "Kelola proposal dan buat pengajuan." : "Lihat proposal aktif dan status pengajuan Anda."}</p></div>
-    <div class="flex flex-wrap gap-2">
-      <button type="button" class="btn btn-secondary tap" disabled={exporting || !filtered.length} onclick={exportXlsx}>{exporting ? "Mengekspor..." : "Export to XLSX"}</button>
-      {#if isAdmin}<button class="btn tap" onclick={startCreate}>Tambah proposal</button>{/if}
-    </div>
+    {#if isAdmin}<button class="btn tap" onclick={startCreate}>Tambah proposal</button>{/if}
   </div>
   <div class="grid gap-3 sm:grid-cols-2">
     <label class="field">Cari nama proposal<input type="search" placeholder="Cari proposal" bind:value={search} oninput={() => page = 1} /></label>
@@ -114,7 +86,6 @@
     </select></label>
   </div>
   <p class="text-sm muted" role="status">{filtered.length} proposal ditemukan</p>
-  {#if exportError}<p class="text-sm text-status-error" role="alert">{exportError}</p>{/if}
   {#if !isAdmin}
     <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
       {#each visible as proposal}
