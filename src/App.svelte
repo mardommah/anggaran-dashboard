@@ -416,8 +416,12 @@
     <button type="button" aria-label="Tutup notifikasi" onclick={dismissNotice}>×</button>
   </div>
 {/if}
-{#if loading}<main class="min-h-screen grid place-items-center">
-    Memuat aplikasi…
+{#if loading}<main class="splash" aria-busy="true">
+    <div class="splash-content" role="status" aria-label="Memuat aplikasi SmartPro">
+      <img src="/logo.svg" alt="SmartPro" class="splash-logo" />
+      <div class="splash-spinner" aria-hidden="true"></div>
+      <p>Memuat aplikasi…</p>
+    </div>
   </main>
 {:else if !me}
   <Login bind:email bind:password {busy} {login} />
