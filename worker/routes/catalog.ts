@@ -77,9 +77,14 @@ app.delete("/api/proposals/:id", async (c) => {
     deleted = !!result.meta.changes;
   } catch (error) {
     if (!(error instanceof Error) || !/FOREIGN KEY constraint failed/i.test(error.message)) throw error;
-    return c.json({ error: "Proposal sudah dipakai pengajuan dan tidak dapat dihapus" }, 409);
+    return c.json({ error: "Terdeteksi pengajuan untuk proposal ini. Hapus pengajuannya terlebih dahulu." }, 409);
   }
-  if (!deleted) return c.json({ error: "Proposal dipakai pengajuan atau datanya berubah; muat ulang" }, 409);
+  if (!deleted) {
+    const application = await c.env.DB.prepare("SELECT id FROM applications WHERE proposal_id=? LIMIT 1").bind(id).first();
+    return c.json({ error: application
+      ? "Terdeteksi pengajuan untuk proposal ini. Hapus pengajuannya terlebih dahulu."
+      : "Data proposal berubah; muat ulang." }, 409);
+  }
   for (const key of [proposal.thumbnail_key, proposal.background_key]) {
     if (!key) continue;
     try { await c.env.UPLOADS.delete(key); }
@@ -168,11 +173,16 @@ app.delete("/api/entities/:id", async (c) => {
     if (result.meta.changes) return c.json({ ok: true });
   } catch (error) {
     if (!(error instanceof Error) || !/FOREIGN KEY constraint failed/i.test(error.message)) throw error;
-    return c.json({ error: "Entitas sudah dipakai pengguna atau pengajuan dan tidak dapat dihapus" }, 409);
   }
-  const exists = await c.env.DB.prepare("SELECT id FROM entities WHERE id=?").bind(id).first();
+  const [application, user, exists] = await Promise.all([
+    c.env.DB.prepare("SELECT id FROM applications WHERE entity_id=? LIMIT 1").bind(id).first(),
+    c.env.DB.prepare("SELECT id FROM users WHERE profile_entity_id=? LIMIT 1").bind(id).first(),
+    c.env.DB.prepare("SELECT id FROM entities WHERE id=?").bind(id).first(),
+  ]);
+  if (application) return c.json({ error: "Instansi ini memiliki riwayat pengajuan proposal. Hapus seluruh pengajuan terkait di menu Pengajuan terlebih dahulu." }, 409);
+  if (user) return c.json({ error: "Instansi ini terhubung ke profil pengguna. Pindahkan instansi pada profil pengguna terlebih dahulu." }, 409);
   return exists
-    ? c.json({ error: "Entitas sudah dipakai pengguna atau pengajuan dan tidak dapat dihapus" }, 409)
+    ? c.json({ error: "Instansi masih dipakai data lain; muat ulang" }, 409)
     : c.json({ error: "Entitas tidak ditemukan" }, 404);
 });
 }

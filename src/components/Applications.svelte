@@ -29,9 +29,15 @@
   export let createApplication: () => Promise<void>;
   export let upload: (event: Event, kind?: string) => Promise<void>;
   export let deleteAttachment: (id: string) => Promise<void>;
-  export let deleteApplication: (id: string) => Promise<void>;
+  export let deleteApplication: (id: string) => Promise<boolean>;
   export let action: (path: string, data?: unknown, method?: string) => Promise<void>;
   let createDialog: HTMLDialogElement;
+  let deleteDialog: HTMLDialogElement;
+  let deleteTarget: Application | null = null;
+  function showDelete(application: Application) {
+    deleteTarget = application;
+    deleteDialog.showModal();
+  }
   let entityDialog: HTMLDialogElement;
   let detailEntity: Entity | null = null;
   function showEntity(id: string) {
@@ -186,7 +192,7 @@
 
 {#if selected}<div class="flex w-full min-w-0 items-center justify-between gap-2 px-4 sm:gap-3 md:px-0">
     <button class="btn-secondary btn tap" onclick={close}>← <span class="sm:hidden">Kembali</span><span class="hidden sm:inline">Kembali ke daftar</span></button>
-    {#if isAdmin}<button type="button" class="btn btn-danger tap" disabled={busy} onclick={() => deleteApplication(selected.id)}><span class="sm:hidden">Hapus</span><span class="hidden sm:inline">Hapus pengajuan</span></button>{/if}
+    {#if isAdmin}<button type="button" class="btn btn-danger tap" disabled={busy} onclick={() => showDelete(selected)}><span class="sm:hidden">Hapus</span><span class="hidden sm:inline">Hapus pengajuan</span></button>{/if}
   </div>
   <div class="w-full min-w-0 max-w-full space-y-5 break-words">
   <section class="card">
@@ -468,3 +474,9 @@
     </dl>
   {/if}
 </dialog>
+{#if isAdmin}<dialog bind:this={deleteDialog} class="form-dialog" aria-labelledby="delete-application-title">
+  <h2 id="delete-application-title" class="font-bold text-xl mb-3">Hapus pengajuan?</h2>
+  <p class="muted mb-4">Pengajuan {deleteTarget?.entity_name} untuk proposal {deleteTarget?.proposal_name || "lama"} beserta seluruh riwayat dan bukti foto akan dihapus permanen.</p>
+  {#if error}<div class="toast toast-error dialog-toast" role="alert">{error}</div>{/if}
+  <div class="flex justify-end gap-2"><button type="button" class="btn btn-secondary tap" onclick={() => deleteDialog.close()}>Batal</button><button type="button" class="btn btn-danger tap" disabled={busy} onclick={async () => { if (deleteTarget && await deleteApplication(deleteTarget.id)) deleteDialog.close(); }}>Hapus pengajuan</button></div>
+</dialog>{/if}

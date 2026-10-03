@@ -255,13 +255,15 @@
     });
   }
   async function deleteApplication(id: string) {
-    if (!confirm("Hapus pengajuan ini beserta seluruh riwayat dan bukti foto? Tindakan ini tidak dapat dibatalkan.")) return;
+    let deleted = false;
     await act(async () => {
       await api(`/applications/${id}`, { method: "DELETE" });
       selected = null;
       await refresh();
       message = "Pengajuan dihapus";
+      deleted = true;
     });
+    return deleted;
   }
   async function action(path: string, data?: unknown, method = "POST") {
     if (!selected) return;
