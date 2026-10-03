@@ -27,9 +27,9 @@ app.use("/api/*", async (c, next) => {
   )?.[1];
   if (!token) return c.json({ error: "Harus masuk" }, 401);
   const row = await c.env.DB.prepare(
-    `SELECT users.id,users.email,users.name,users.role FROM sessions JOIN users ON users.id=sessions.user_id WHERE sessions.token_hash=? AND sessions.revoked_at IS NULL AND sessions.expires_at>? AND users.active=1`,
+    `SELECT users.id,users.email,users.name,users.role FROM sessions JOIN users ON users.id=sessions.user_id WHERE sessions.token_hash=? AND sessions.revoked_at IS NULL AND sessions.expires_at>? AND users.active=1 AND (users.role='admin' OR ?='true')`,
   )
-    .bind(await sha(token), iso())
+    .bind(await sha(token), iso(), c.env.ALLOW_USER_ACCESS || "false")
     .first<User>();
   if (!row) return c.json({ error: "Sesi berakhir" }, 401);
   c.set("user", row);

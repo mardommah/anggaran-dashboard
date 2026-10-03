@@ -5,7 +5,6 @@ import type { Application, Proposal } from "../lib/types";
   export let applications: Application[];
   export let proposals: Proposal[];
   export let open: (id: string) => Promise<void>;
-  export let startApplication: (id: string) => void;
   export let selectedProposalId: string;
   export let clearSelection: () => void;
   let search = "";
@@ -33,8 +32,8 @@ import type { Application, Proposal } from "../lib/types";
   </div>
   {#if selectedProposal}
     <div class="card flex flex-wrap items-center justify-between gap-4">
-      <div><p class="text-xs font-bold uppercase tracking-wide text-brand-700">Proposal dipilih</p><h3 class="text-lg font-bold">{selectedProposal.name}</h3><p class="text-sm muted">{pending ? "Pengajuan masih diproses. Buka detail untuk melihat status." : selectedProposal.effective_status === "active" ? "Anda dapat membuat pengajuan baru." : "Proposal tidak aktif untuk pengajuan baru."}</p></div>
-      <div class="flex flex-wrap gap-2">{#if !pending && selectedProposal.effective_status === "active"}<button class="btn tap" onclick={() => startApplication(selectedProposalId)}>Ajukan proposal</button>{/if}<button class="btn btn-secondary tap" onclick={clearSelection}>Semua pengajuan</button></div>
+      <div><p class="text-xs font-bold uppercase tracking-wide text-brand-700">Proposal dipilih</p><h3 class="text-lg font-bold">{selectedProposal.name}</h3><p class="text-sm muted">{pending ? "Pengajuan sedang diproses. Buka detail untuk melihat status." : "Belum ada pengajuan untuk proposal ini. Admin utama mengelola pengajuan."}</p></div>
+      <button class="btn btn-secondary tap" onclick={clearSelection}>Semua pengajuan</button>
     </div>
   {/if}
   <div class="card grid gap-3 sm:grid-cols-2">
@@ -50,7 +49,7 @@ import type { Application, Proposal } from "../lib/types";
         {#if item.realized_amount_idr != null}<p class="text-sm">Realisasi: <strong>{money(item.realized_amount_idr)}</strong></p>{/if}
         <button class="btn btn-secondary tap w-full" onclick={() => open(item.id)}>Lihat detail dan progres</button>
       </article>
-    {:else}<div class="card md:col-span-2 text-center py-10"><p class="font-semibold">Belum ada pengajuan sesuai filter.</p><p class="muted text-sm mt-1">{selectedProposal ? "Klik Ajukan proposal untuk memulai." : "Pilih proposal aktif untuk membuat pengajuan baru."}</p></div>{/each}
+    {:else}<div class="card md:col-span-2 text-center py-10"><p class="font-semibold">Belum ada pengajuan sesuai filter.</p><p class="muted text-sm mt-1">Admin utama mengelola pengajuan dan hasil follow up.</p></div>{/each}
   </div>
   {#if pageCount > 1}<div class="flex items-center justify-between gap-3"><button class="btn btn-secondary tap" disabled={page === 1} onclick={() => page--}>Sebelumnya</button><span class="text-sm muted">Halaman {page} dari {pageCount}</span><button class="btn btn-secondary tap" disabled={page === pageCount} onclick={() => page++}>Berikutnya</button></div>{/if}
 </section>

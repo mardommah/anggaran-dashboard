@@ -45,9 +45,9 @@ app.post("/api/login", async (c) => {
   const email = safeText(body?.email, 254).toLowerCase(),
     password = String(body?.password || "");
   const row = await c.env.DB.prepare(
-    "SELECT * FROM users WHERE email=? AND active=1",
+    "SELECT * FROM users WHERE email=? AND active=1 AND (role='admin' OR ?='true')",
   )
-    .bind(email)
+    .bind(email, c.env.ALLOW_USER_ACCESS || "false")
     .first<Record<string, unknown>>();
   if (!row || !(await verifyPassword(password, String(row.password_hash))))
     return c.json({ error: "Email atau kata sandi salah" }, 401);
@@ -80,6 +80,17 @@ app.get("/api/me", async (c) => {
   const row = await c.env.DB.prepare("SELECT users.id,users.email,users.name,users.role,users.pic_phone,users.position,users.profile_entity_id AS entity_id,COALESCE(entities.name,'') AS organization_name FROM users LEFT JOIN entities ON entities.id=users.profile_entity_id WHERE users.id=?")
     .bind(c.get("user").id).first();
   return c.json(row);
+});
+app.patch("/api/admin-profile", async (c) => {
+  const user = c.get("user");
+  if (user.role !== "admin") return c.json({ error: "Terlarang" }, 403);
+  const b = await readJson(c.req.raw);
+  const name = safeText(b?.name, 100), position = safeText(b?.position, 100), phone = safeText(b?.pic_phone, 30);
+  if (!name || !position || !/^[+0-9() .-]{6,30}$/.test(phone))
+    return c.json({ error: "Isi nama, jabatan, dan nomor telepon petugas yang valid" }, 400);
+  await c.env.DB.prepare("UPDATE users SET name=?,position=?,pic_phone=? WHERE id=? AND role='admin'")
+    .bind(name, position, phone, user.id).run();
+  return c.json({ ok: true });
 });
 app.patch("/api/me", async (c) => {
   const user = c.get("user");

@@ -37,7 +37,7 @@
   type Tab = keyof typeof navigation;
   const adminTabs: Tab[] = ["dashboard", "proposals", "applications", "entities", "users"];
   const userTabs: Tab[] = ["proposals", "status", "profile"];
-  let tab: Tab = "applications";
+  let tab: Tab = "dashboard";
   let entities: Entity[] = [],
     proposals: Proposal[] = [],
     applications: Application[] = [],
@@ -51,18 +51,17 @@
     targetYear = new Date().getFullYear();
   let proposalEntity = "",
     proposalId = "",
+    proposalOwner = "",
     selectedProposalId = "",
     proposalDate = "",
     openCreate = false,
-    decision = "approved",
-    reason = "",
     followDate = "",
     followNote = "",
     amount = "",
     realizationDate = "";
   let newName = "",
     newEmail = "",
-    newPassword = "",
+    newPhone = "",
     online = navigator.onLine;
   function close() {
     selected = null;
@@ -117,7 +116,7 @@
   async function boot() {
     try {
       me = await api("/me");
-      if (me?.role === "user") tab = "proposals";
+      tab = me?.role === "admin" ? "dashboard" : "proposals";
       await refresh();
     } catch {
       me = null;
@@ -133,7 +132,7 @@
         body: body({ email, password }),
       });
       password = "";
-      if (me?.role === "user") tab = "proposals";
+      tab = me?.role === "admin" ? "dashboard" : "proposals";
       await refresh();
     });
   }
@@ -182,8 +181,9 @@
       const result = await api("/applications", {
         method: "POST",
         body: body({
-          entity_id: me?.role === "user" ? me.entity_id : proposalEntity,
+          entity_id: proposalEntity,
           proposal_id: proposalId,
+          owner_user_id: proposalOwner,
           proposal_received_at: proposalDate,
         }),
       });
@@ -191,6 +191,7 @@
       selected = await api("/applications/" + result.id);
       proposalEntity = "";
       proposalId = "";
+      proposalOwner = "";
       proposalDate = "";
       message = "Draf dibuat";
     });
@@ -216,6 +217,23 @@
     });
     input.value = "";
   }
+  async function deleteAttachment(id: string) {
+    if (!selected) return;
+    await act(async () => {
+      await api(`/applications/${selected!.id}/attachments/${id}`, { method: "DELETE" });
+      selected = await api("/applications/" + selected!.id);
+      message = "Bukti foto dihapus";
+    });
+  }
+  async function deleteApplication(id: string) {
+    if (!confirm("Hapus pengajuan ini beserta seluruh riwayat dan bukti foto? Tindakan ini tidak dapat dibatalkan.")) return;
+    await act(async () => {
+      await api(`/applications/${id}`, { method: "DELETE" });
+      selected = null;
+      await refresh();
+      message = "Pengajuan dihapus";
+    });
+  }
   async function action(path: string, data?: unknown, method = "POST") {
     if (!selected) return;
     await act(async () => {
@@ -233,18 +251,18 @@
     await act(async () => {
       await api("/users", {
         method: "POST",
-        body: body({ name: newName, email: newEmail, password: newPassword }),
+        body: body({ name: newName, email: newEmail, pic_phone: newPhone }),
       });
       newName = "";
       newEmail = "";
-      newPassword = "";
+      newPhone = "";
       await refresh();
       message = "Akun dibuat";
       created = true;
     });
     return created;
   }
-  async function updateUser(id: string, data: { name: string; email: string; password?: string; active: boolean }) {
+  async function updateUser(id: string, data: { name: string; email: string; pic_phone: string; active: boolean }) {
     let saved = false;
     await act(async () => {
       await api("/users/" + id, { method: "PATCH", body: body(data) });
@@ -307,17 +325,6 @@
     openCreate = true;
     tab = "applications";
   }
-  function startApplication(id: string) {
-    if (!me?.entity_id) {
-      tab = "profile";
-      message = "Lengkapi profil sebelum mengajukan proposal";
-      return;
-    }
-    proposalId = id;
-    selected = null;
-    openCreate = true;
-    tab = "applications";
-  }
   async function saveProfile(data: { name: string; email: string; pic_phone: string; position: string; organization_name: string }) {
     await act(async () => {
       await api("/me", { method: "PATCH", body: body(data) });
@@ -337,6 +344,21 @@
       dashboard = null;
       users = [];
       message = "Kata sandi berhasil diganti. Masuk kembali dengan kata sandi baru.";
+    });
+  }
+  async function saveAdminProfile(data: { name: string; position: string; pic_phone: string }) {
+    await act(async () => {
+      await api("/admin-profile", { method: "PATCH", body: body(data) });
+      me = await api("/me");
+      message = "Data petugas tersimpan";
+    });
+  }
+  async function changeAdminEmail(nextEmail: string, current: string) {
+    await act(async () => {
+      await api("/change-email", { method: "POST", body: body({ email: nextEmail, current }) });
+      me = null;
+      selected = null;
+      message = "Email login diganti. Masuk kembali dengan email baru.";
     });
   }
 </script>
@@ -359,7 +381,7 @@
 {:else if !me}
   <Login bind:email bind:password {busy} {login} />
 {:else}
-  <div class="min-h-screen pb-20 md:pb-0 md:flex">
+  <div class="w-full min-w-0 min-h-screen overflow-x-clip pb-20 md:pb-0 md:flex">
     <aside
       class="hidden md:flex md:w-60 md:h-dvh md:sticky md:top-0 md:shrink-0 md:overflow-y-auto md:flex-col bg-brand-950 text-white p-5 gap-2 border-r border-brand-800"
     >
@@ -377,25 +399,24 @@
       <div class="mt-auto text-sm border-t border-brand-700 pt-4">{#if me.role === "admin"}<button type="button" class="text-left w-full rounded-lg p-2 hover:bg-brand-800" onclick={() => selectTab("account")} aria-label="Buka akun admin"><span class="inline-block rounded-full bg-brand-700 px-2 py-0.5 text-xs font-bold mb-2">Admin Utama</span><p class="font-semibold break-words">{me.name}</p><p class="text-brand-200 break-all">{me.email}</p></button>{:else}<span class="inline-block rounded-full bg-brand-700 px-2 py-0.5 text-xs font-bold mb-2">Akun Pengguna</span><p class="font-semibold break-words">{me.name}</p><p class="text-brand-200 break-all">{me.email}</p>{/if}</div>
       <button class="text-left tap" onclick={logout}>Keluar</button>
     </aside>
-    <div class="flex-1 min-w-0">
+    <div class="flex-1 min-w-0 max-w-full">
       <header
         class="bg-white border-b border-brand-100 p-4 md:px-8 flex items-center justify-between"
       >
-        <div>
-          <p class="text-xs font-bold tracking-wide text-brand-700">SMARTPRO</p>
-          <h1 class="font-bold text-xl">
+        <div class="min-w-0">
+          <h1 class="truncate font-bold text-xl">
             {navigation[tab]}
           </h1>
         </div>
-        <div class="flex items-center gap-2 sm:gap-3">
+        <div class="flex shrink-0 items-center gap-2 sm:gap-3">
           {#if me.role === "user"}<button type="button" class="flex items-center gap-2 rounded-xl border border-brand-200 bg-brand-50 px-2 sm:px-3 py-1.5 text-left hover:bg-brand-100" onclick={() => selectTab("profile")} aria-label="Buka profil pengguna">
             <span class="grid place-items-center size-9 rounded-full bg-brand-200 text-brand-950 font-bold">{me.name.slice(0, 1).toUpperCase()}</span>
             <span><span class="block max-w-24 sm:max-w-40 truncate text-sm font-semibold leading-tight">{me.name}</span><span class="block text-[10px] sm:text-[11px] font-bold text-brand-700 uppercase tracking-wide">Akun Pengguna</span></span>
-          </button>{:else}<button type="button" class="text-right rounded-lg px-2 py-1 hover:bg-brand-50" onclick={() => selectTab("account")} aria-label="Buka akun admin"><p class="text-sm font-semibold">{me.name}</p><span class="inline-block rounded-full bg-brand-100 px-2 py-0.5 text-[11px] font-bold text-brand-800">Admin Utama</span></button>{/if}
-          <button class="text-xs font-semibold text-brand-700 md:hidden" onclick={logout}>Keluar</button>
+          </button>{:else}<button type="button" class="max-w-28 rounded-lg px-2 py-1 text-right hover:bg-brand-50 sm:max-w-40" onclick={() => selectTab("account")} aria-label="Buka akun admin"><p class="truncate text-sm font-semibold">{me.name}</p><span class="inline-block rounded-full bg-brand-100 px-2 py-0.5 text-[11px] font-bold text-brand-800">Admin Utama</span></button>{/if}
+          <button type="button" class="tap rounded-lg border border-brand-200 bg-white px-3 text-sm font-semibold text-brand-700 hover:bg-brand-50 md:hidden" onclick={logout}>Keluar</button>
         </div>
       </header>
-      <main class="p-4 md:p-8 max-w-6xl mx-auto space-y-5">
+      <main class="min-w-0 w-full max-w-6xl p-4 md:p-8 mx-auto space-y-5">
         {#if !online}<p class="card error" role="status">
             Offline. Data dan pengajuan memerlukan koneksi.
           </p>{/if}
@@ -407,21 +428,21 @@
             {createProposal} {updateProposal} {chooseProposal}
           />{/if}
         {#if tab === "profile" && me.role === "user"}<Profile user={me} {busy} save={saveProfile} />{/if}
-        {#if tab === "account" && me.role === "admin"}<AdminAccount {busy} changePassword={changeAdminPassword} />{/if}
-        {#if tab === "status" && me.role === "user" && !selected}<SubmissionStatus {applications} {proposals} {open} {startApplication} selectedProposalId={selectedProposalId} clearSelection={() => selectedProposalId = ""} />{/if}
+        {#if tab === "account" && me.role === "admin"}<AdminAccount user={me} {busy} changePassword={changeAdminPassword} saveProfile={saveAdminProfile} changeEmail={changeAdminEmail} />{/if}
+        {#if tab === "status" && me.role === "user" && !selected}<SubmissionStatus {applications} {proposals} {open} selectedProposalId={selectedProposalId} clearSelection={() => selectedProposalId = ""} />{/if}
         {#if tab === "entities" && me.role === "admin"}<Entities
             {entities} {busy} {error} {createEntity}
             bind:entityName bind:entityType bind:entityAddress bind:entityPhone bind:targetYear
           />{/if}
         {#if tab === "users" && me.role === "admin"}<Users
             {users} {busy} {error} {createUser} {updateUser} {deleteUser}
-            bind:newName bind:newEmail bind:newPassword
+            bind:newName bind:newEmail bind:newPhone
           />{/if}
         {#if tab === "applications" || (tab === "status" && me.role === "user" && selected)}<Applications
-            {selected} {applications} {entities} {proposals} isAdmin={me.role === "admin"} {busy} {error} {openCreate} organizationName={me.organization_name || ""}
+            {selected} {applications} {entities} {proposals} {users} isAdmin={me.role === "admin"} {busy} {error} {openCreate}
             opened={() => openCreate = false}
-            {close} {open} {createApplication} {upload} {action}
-            bind:proposalEntity bind:proposalId bind:proposalDate bind:decision bind:reason
+            {close} {open} {createApplication} {upload} {deleteAttachment} {deleteApplication} {action}
+            bind:proposalEntity bind:proposalId bind:proposalOwner bind:proposalDate
             bind:followDate bind:followNote bind:amount bind:realizationDate
           />{/if}
       </main>

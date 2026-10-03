@@ -51,12 +51,16 @@ export type Application = {
   id: string;
   created_at?: string;
   entity_name: string;
+  owner_name?: string;
   proposal_id: string | null;
   proposal_name: string | null;
   status: string;
   revision_no: number;
   proposal_received_at: string | null;
   realized_amount_idr: number | null;
+  current_follow_stage?: number | null;
+  current_follow_status?: "pending" | "approved" | "rejected" | null;
+  realization_request_status?: "pending" | "approved" | "rejected" | null;
   owner_user_id: string;
   events?: Array<{ id: string; kind: string; note: string; created_at: string }>;
   attachments?: Array<{ id: string; purpose: string; revision_no: number }>;

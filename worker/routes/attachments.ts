@@ -1,11 +1,11 @@
 import type { WorkerApp } from "../types";
 import { admin, application } from "../common";
-import { todayMakassar } from "./catalog";
 import { safeText, MAX_IMAGE, imageType } from "../security";
 import { optimizeImage } from "../images";
 import { withinRateLimit } from "../rate-limit";
 export function registerAttachments(app: WorkerApp) {
 app.post("/api/applications/:id/attachments", async (c) => {
+  if (!admin(c.get("user"))) return c.json({ error: "Terlarang" }, 403);
   if (!await withinRateLimit(c.env.DB, 'upload', c.get('user').id, 30)) return c.json({ error: 'Terlalu banyak unggahan, tunggu satu menit' }, 429);
   const row = await application(c, c.req.param("id"));
   if (!row) return c.json({ error: "Tidak ditemukan" }, 404);
@@ -16,11 +16,15 @@ app.post("/api/applications/:id/attachments", async (c) => {
     (purpose === "proposal" || purpose === "revisi");
   const realizationProof =
     purpose === "realisasi" &&
-    row.status === "approved";
+    row.status === "approved" &&
+    !await c.env.DB.prepare("SELECT id FROM realization_requests WHERE application_id=? AND status IN ('pending','approved')")
+      .bind(row.id).first() &&
+    !await c.env.DB.prepare("SELECT id FROM realizations WHERE application_id=?")
+      .bind(row.id).first();
   const followStage = /^follow_up_([1-3])$/.exec(purpose)?.[1];
   const followUp = followStage ? await c.env.DB.prepare("SELECT status,due_on FROM follow_ups WHERE application_id=? AND stage=?")
     .bind(row.id, Number(followStage)).first<{ status: string; due_on: string | null }>() : null;
-  const followUpProof = !admin(c.get("user")) && !!followUp && followUp.status === "pending" && (!followUp.due_on || followUp.due_on >= todayMakassar()) &&
+  const followUpProof = !!followUp && followUp.status === "pending" &&
     ["submitted", "revision_requested"].includes(String(row.status));
   if (!regular && !realizationProof && !followUpProof)
     return c.json({ error: "Lampiran tidak dapat diubah" }, 409);
@@ -75,6 +79,30 @@ app.post("/api/applications/:id/attachments", async (c) => {
     throw error;
   }
   return c.json({ id }, 201);
+});
+app.delete("/api/applications/:id/attachments/:attachmentId", async (c) => {
+  if (!admin(c.get("user"))) return c.json({ error: "Terlarang" }, 403);
+  const row = await application(c, c.req.param("id"));
+  if (!row) return c.json({ error: "Pengajuan tidak ditemukan" }, 404);
+  const attachment = await c.env.DB.prepare("SELECT id,purpose,object_key FROM attachments WHERE id=? AND application_id=?")
+    .bind(c.req.param("attachmentId"), row.id).first<{ id: string; purpose: string; object_key: string }>();
+  if (!attachment) return c.json({ error: "Bukti tidak ditemukan" }, 404);
+  const stage = /^follow_up_([1-3])$/.exec(attachment.purpose)?.[1];
+  if (!stage && attachment.purpose !== "realisasi") return c.json({ error: "Bukti tidak dapat dihapus" }, 409);
+  const deleted = stage
+    ? await c.env.DB.prepare(
+      "DELETE FROM attachments WHERE id=? AND application_id=? AND purpose=? AND EXISTS (SELECT 1 FROM follow_ups WHERE application_id=? AND stage=? AND status='pending') AND EXISTS (SELECT 1 FROM applications WHERE id=? AND status IN ('submitted','revision_requested'))",
+    ).bind(attachment.id, row.id, attachment.purpose, row.id, Number(stage), row.id).run()
+    : await c.env.DB.prepare(
+      "DELETE FROM attachments WHERE id=? AND application_id=? AND purpose='realisasi' AND EXISTS (SELECT 1 FROM applications WHERE id=? AND status='approved') AND NOT EXISTS (SELECT 1 FROM realization_requests WHERE application_id=? AND status IN ('pending','approved')) AND NOT EXISTS (SELECT 1 FROM realizations WHERE application_id=?)",
+    ).bind(attachment.id, row.id, row.id, row.id, row.id).run();
+  if (!deleted.meta.changes) return c.json({ error: "Bukti yang sudah diajukan atau dinilai tidak dapat dihapus" }, 409);
+  try {
+    await c.env.UPLOADS.delete(attachment.object_key);
+  } catch {
+    console.error(JSON.stringify({ event: "attachment_cleanup_failed", attachment_id: attachment.id }));
+  }
+  return c.json({ ok: true });
 });
 app.get("/api/attachments/:id", async (c) => {
   const attachment = await c.env.DB.prepare(

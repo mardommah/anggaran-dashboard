@@ -7,6 +7,7 @@ export type Env = {
   IMAGES: ImagesBinding;
   ASSETS: Fetcher;
   ADMIN_SETUP_KEY?: string;
+  ALLOW_USER_ACCESS?: string;
 };
 export type User = {
   id: string;

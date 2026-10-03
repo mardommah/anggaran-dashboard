@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { imageType, originOk, passwordHash, safeText, sha, validPassword, validDate, verifyPassword, MAX_IMAGE } from './security';
+import { imageType, originOk, passwordHash, safeText, sha, validPassword, validDate, validReceivedAt, verifyPassword, MAX_IMAGE } from './security';
 
 describe('validasi kata sandi', () => {
   test.each(['Abcdef1!', 'a1!aaaaa', '123456a$', 'A9#bcdef'])('menerima %s', value => expect(validPassword(value)).toBe(true));
@@ -34,5 +34,8 @@ describe('batas trust', () => {
     expect(validDate('2024-02-29')).toBe(true);
     expect(validDate('2026-02-30')).toBe(false);
     expect(validDate('2026-13-01')).toBe(false);
+    expect(validReceivedAt('2026-10-02T18:55')).toBe(true);
+    expect(validReceivedAt('2026-10-02T25:55')).toBe(false);
+    expect(validReceivedAt('2026-02-30T18:55')).toBe(false);
   });
 });

@@ -6,9 +6,9 @@
   export let error: string;
   export let newName: string;
   export let newEmail: string;
-  export let newPassword: string;
+  export let newPhone: string;
   export let createUser: () => Promise<boolean>;
-  export let updateUser: (id: string, data: { name: string; email: string; password?: string; active: boolean }) => Promise<boolean>;
+  export let updateUser: (id: string, data: { name: string; email: string; pic_phone: string; active: boolean }) => Promise<boolean>;
   export let deleteUser: (id: string) => Promise<boolean>;
   let createDialog: HTMLDialogElement;
   let editDialog: HTMLDialogElement;
@@ -16,13 +16,13 @@
   let target: User | null = null;
   let editName = "";
   let editEmail = "";
-  let editPassword = "";
+  let editPhone = "";
   let editActive = true;
   function startEdit(user: User) {
     target = user;
     editName = user.name;
     editEmail = user.email;
-    editPassword = "";
+    editPhone = user.pic_phone || "";
     editActive = !!user.active;
     editDialog.showModal();
   }
@@ -37,7 +37,7 @@
   const pageSize = 10;
   $: filteredUsers = users.filter((user) => {
     const query = search.trim().toLocaleLowerCase("id");
-    if (query && !`${user.name} ${user.email}`.toLocaleLowerCase("id").includes(query)) return false;
+    if (query && !`${user.name} ${user.email} ${user.pic_phone || ""}`.toLocaleLowerCase("id").includes(query)) return false;
     if (role && user.role !== role) return false;
     if (status && (user.active ? "active" : "inactive") !== status) return false;
     return true;
@@ -50,14 +50,14 @@
 <section class="card space-y-4">
   <div class="flex flex-wrap items-center justify-between gap-3">
     <h2 class="font-bold">Pengguna</h2>
-    <button class="btn tap" onclick={() => createDialog.showModal()}>Buat akun</button>
+    <button class="btn tap" onclick={() => createDialog.showModal()}>Tambah pengguna</button>
   </div>
   <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-    <label class="field">Cari nama atau email<input type="search" placeholder="Cari pengguna" bind:value={search} oninput={() => page = 1} /></label>
+    <label class="field">Cari nama, email, atau telepon<input type="search" placeholder="Cari pengguna" bind:value={search} oninput={() => page = 1} /></label>
     <label class="field">Peran<select bind:value={role} onchange={() => page = 1}>
       <option value="">Semua peran</option>
       <option value="admin">Admin utama</option>
-      <option value="user">Admin user</option>
+      <option value="user">Pengguna</option>
     </select></label>
     <label class="field">Status<select bind:value={status} onchange={() => page = 1}>
       <option value="">Semua status</option>
@@ -68,17 +68,17 @@
   <p class="text-sm muted" role="status">{filteredUsers.length} pengguna ditemukan</p>
   <div class="table-scroll">
     <table class="data-table">
-      <thead><tr><th scope="col">Nama</th><th scope="col">Email</th><th scope="col">Peran</th><th scope="col">Status</th><th scope="col">Aksi</th></tr></thead>
+      <thead><tr><th scope="col">Nama</th><th scope="col">Email</th><th scope="col">Telepon</th><th scope="col">Peran</th><th scope="col">Status</th><th scope="col">Aksi</th></tr></thead>
       <tbody>
         {#each visibleUsers as user}
-          <tr><td class="font-semibold">{user.name}</td><td>{user.email}</td><td>{user.role === "admin" ? "Admin utama" : "Admin user"}</td><td>{user.active ? "Aktif" : "Nonaktif"}</td>
+          <tr><td class="font-semibold">{user.name}</td><td>{user.email || "—"}</td><td>{user.pic_phone || "—"}</td><td>{user.role === "admin" ? "Admin utama" : "Pengguna"}</td><td>{user.active ? "Aktif" : "Nonaktif"}</td>
             <td>{#if user.role === "user"}<div class="flex gap-3 whitespace-nowrap">
               <button class="table-action tap" onclick={() => startEdit(user)}>Edit</button>
               {#if user.active}<button class="table-action table-action-danger tap" onclick={() => startDelete(user)}>Hapus</button>{/if}
             </div>{:else}—{/if}</td>
           </tr>
         {:else}
-          <tr><td colspan="5" class="muted">Tidak ada pengguna sesuai filter.</td></tr>
+          <tr><td colspan="6" class="muted">Tidak ada pengguna sesuai filter.</td></tr>
         {/each}
       </tbody>
     </table>
@@ -92,7 +92,7 @@
 
 <dialog bind:this={createDialog} class="form-dialog" aria-labelledby="user-dialog-title">
   <div class="flex items-start justify-between gap-3 mb-5">
-    <h2 id="user-dialog-title" class="font-bold text-xl">Buat admin user</h2>
+    <h2 id="user-dialog-title" class="font-bold text-xl">Tambah pengguna</h2>
     <button type="button" class="btn btn-secondary tap" aria-label="Tutup" onclick={() => createDialog.close()}>Tutup</button>
   </div>
   {#if error}<div class="toast toast-error dialog-toast" role="alert">{error}</div>{/if}
@@ -101,11 +101,11 @@
     if (await createUser()) createDialog.close();
   }}>
     <label class="field">Nama<input bind:value={newName} required /></label>
-    <label class="field">Email<input type="email" bind:value={newEmail} required /></label>
-    <label class="field">Kata sandi awal<input type="password" bind:value={newPassword} minlength="8" required /></label>
+    <label class="field">Email (opsional)<input type="email" bind:value={newEmail} /></label>
+    <label class="field">Nomor telepon (opsional)<input type="tel" bind:value={newPhone} /></label>
     <div class="flex justify-end gap-2 pt-3 border-t border-brand-100">
       <button type="button" class="btn btn-secondary tap" onclick={() => createDialog.close()}>Batal</button>
-      <button type="submit" class="btn tap" disabled={busy}>Buat akun</button>
+      <button type="submit" class="btn tap" disabled={busy}>Simpan pengguna</button>
     </div>
   </form>
 </dialog>
@@ -118,11 +118,11 @@
   {#if error}<div class="toast toast-error dialog-toast" role="alert">{error}</div>{/if}
   <form class="space-y-4" onsubmit={async (event) => {
     event.preventDefault();
-    if (target && await updateUser(target.id, { name: editName, email: editEmail, password: editPassword || undefined, active: editActive })) editDialog.close();
+    if (target && await updateUser(target.id, { name: editName, email: editEmail, pic_phone: editPhone, active: editActive })) editDialog.close();
   }}>
     <label class="field">Nama<input bind:value={editName} required /></label>
-    <label class="field">Email<input type="email" bind:value={editEmail} required /></label>
-    <label class="field">Kata sandi baru (opsional)<input type="password" bind:value={editPassword} autocomplete="new-password" /></label>
+    <label class="field">Email (opsional)<input type="email" bind:value={editEmail} /></label>
+    <label class="field">Nomor telepon (opsional)<input type="tel" bind:value={editPhone} /></label>
     <label class="field">Status<select bind:value={editActive}><option value={true}>Aktif</option><option value={false}>Nonaktif</option></select></label>
     <div class="flex justify-end gap-2 pt-3 border-t border-brand-100">
       <button type="button" class="btn btn-secondary tap" onclick={() => editDialog.close()}>Batal</button>

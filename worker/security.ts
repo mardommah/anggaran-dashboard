@@ -56,6 +56,11 @@ export function validDate(value: string) {
     !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
   );
 }
+export function validReceivedAt(value: string) {
+  if (validDate(value)) return true;
+  const match = /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):([0-5]\d)$/.exec(value);
+  return !!match && validDate(match[1]);
+}
 export const readJson = async (request: Request) => {
   try {
     return (await request.json()) as Record<string, unknown>;

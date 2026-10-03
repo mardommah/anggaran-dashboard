@@ -1,24 +1,25 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { money, dateTime } from "../lib/format";
-  import type { Application, Entity, Proposal } from "../lib/types";
+  import { money, dateTime, dateOnly, receivedAt } from "../lib/format";
+  import type { Application, Entity, Proposal, User } from "../lib/types";
   import FilePicker from "./FilePicker.svelte";
+  import DateInput from "./DateInput.svelte";
+  import SearchSelect from "./SearchSelect.svelte";
 
   export let selected: Application | null;
   export let applications: Application[];
   export let entities: Entity[];
   export let proposals: Proposal[];
+  export let users: User[];
   export let isAdmin: boolean;
-  export let organizationName: string;
   export let busy: boolean;
   export let error: string;
   export let proposalEntity: string;
   export let proposalId: string;
   export let proposalDate: string;
+  export let proposalOwner: string;
   export let openCreate: boolean;
   export let opened: () => void;
-  export let decision: string;
-  export let reason: string;
   export let followDate: string;
   export let followNote: string;
   export let amount: string;
@@ -27,8 +28,17 @@
   export let open: (id: string) => Promise<void>;
   export let createApplication: () => Promise<void>;
   export let upload: (event: Event, kind?: string) => Promise<void>;
+  export let deleteAttachment: (id: string) => Promise<void>;
+  export let deleteApplication: (id: string) => Promise<void>;
   export let action: (path: string, data?: unknown, method?: string) => Promise<void>;
   let createDialog: HTMLDialogElement;
+  let createStep = 1;
+  function showCreate() {
+    createStep = 1;
+    createDialog.showModal();
+  }
+  let receivedDate = "";
+  $: if (selected) receivedDate = selected.proposal_received_at?.slice(0, 10) || "";
   let previewDialog: HTMLDialogElement;
   let previewId = "";
   let previewLabel = "";
@@ -47,9 +57,14 @@
   let realizationKind: "money" | "service" | "goods" = "money";
   let realizationDescription = "";
   let reviewNote = "";
+  let reviewMode: "" | "approved" | "rejected" = "";
+  let reviewFor = "";
   let followDue = "";
+  let followMode: "single" | "range" = "single";
   let nextDue = "";
   let extendDue = "";
+  let editFollowStart = "";
+  let editRealizedDate = "";
   const pageSize = 10;
   const statusLabels: Record<string, string> = {
     draft: "Draf",
@@ -58,13 +73,53 @@
     approved: "Disetujui",
     rejected: "Ditolak",
   };
+  function currentStatus(proposal: Application) {
+    if (proposal.status !== "submitted" && proposal.status !== "approved") return statusLabels[proposal.status] || proposal.status;
+    if (proposal.status === "approved") {
+      if (proposal.realized_amount_idr != null || proposal.realizations?.length) return "Realisasi";
+      const requestStatus = proposal.realization_request_status || proposal.realizationRequest?.status;
+      if (requestStatus === "pending") return "Realisasi menunggu persetujuan";
+      if (requestStatus === "rejected") return "Realisasi ditolak";
+      return "Menunggu realisasi";
+    }
+    const follow = proposal.followUps?.at(-1);
+    const stage = proposal.current_follow_stage || follow?.stage;
+    const followStatus = proposal.current_follow_status || follow?.status;
+    if (!stage) return "Menunggu follow up 1";
+    if (followStatus === "pending") return `Follow up ${stage} · menunggu penilaian`;
+    if (followStatus === "rejected") return `Follow up ${stage} · bukti ditolak`;
+    return `Follow up ${stage} · bukti diterima`;
+  }
+  function statusBadgeClass(proposal: Application) {
+    const status = currentStatus(proposal);
+    if (status === "Ditolak" || status === "Realisasi ditolak" || status.includes("bukti ditolak")) return "border-red-200 bg-red-50 text-status-error";
+    if (status === "Realisasi" || status.includes("bukti diterima")) return "border-green-200 bg-green-50 text-status-success";
+    if (status === "Draf") return "border-slate-200 bg-slate-100 text-slate-700";
+    if (status === "Perlu revisi") return "border-amber-200 bg-amber-50 text-status-pending";
+    return "border-brand-200 bg-brand-50 text-brand-700";
+  }
+  function statusBadgeText(proposal: Application) {
+    const status = currentStatus(proposal);
+    const follow = /follow up ([1-3])/i.exec(status);
+    return follow ? `Follow up ${follow[1]}` : status;
+  }
+  const statusOptions = [
+    statusLabels.draft, statusLabels.revision_requested, statusLabels.rejected,
+    "Menunggu follow up 1",
+    ...[1, 2, 3].flatMap((stage) => [
+      `Follow up ${stage} · menunggu penilaian`,
+      `Follow up ${stage} · bukti ditolak`,
+      `Follow up ${stage} · bukti diterima`,
+    ]),
+    "Menunggu realisasi", "Realisasi menunggu persetujuan", "Realisasi ditolak", "Realisasi",
+  ];
   $: filteredApplications = applications.filter((proposal) => {
     if (searchName && !proposal.entity_name.toLocaleLowerCase("id").includes(searchName.trim().toLocaleLowerCase("id"))) return false;
-    if (statusFilter && proposal.status !== statusFilter) return false;
+    if (statusFilter && currentStatus(proposal) !== statusFilter) return false;
     const amount = proposal.realized_amount_idr;
     if (minAmount !== "" && (amount == null || amount < Number(minAmount))) return false;
     if (maxAmount !== "" && (amount == null || amount > Number(maxAmount))) return false;
-    const date = proposal.proposal_received_at;
+    const date = proposal.proposal_received_at?.slice(0, 10);
     if (fromDate && (!date || date < fromDate)) return false;
     if (toDate && (!date || date > toDate)) return false;
     return true;
@@ -72,27 +127,41 @@
   $: pageCount = Math.max(1, Math.ceil(filteredApplications.length / pageSize));
   $: if (page > pageCount) page = pageCount;
   $: visibleApplications = filteredApplications.slice((page - 1) * pageSize, page * pageSize);
+  $: availableProposals = proposals.filter((proposal) => proposal.effective_status === "active").sort((a, b) => b.created_at.localeCompare(a.created_at));
+  $: availableUsers = users.filter((user) => user.role === "user" && user.active !== 0);
+  $: {
+    const currentFollowId = selected?.followUps?.at(-1)?.id || "";
+    if (currentFollowId !== reviewFor) {
+      reviewFor = currentFollowId;
+      reviewMode = "";
+      reviewNote = "";
+      nextDue = "";
+      extendDue = "";
+      editFollowStart = "";
+    }
+  }
   function clearFilters() {
     searchName = statusFilter = minAmount = maxAmount = fromDate = toDate = "";
     page = 1;
   }
   onMount(() => {
     if (openCreate && !selected) {
-      createDialog.showModal();
+      showCreate();
       opened();
     }
   });
 </script>
 
-{#if selected}<button
-    class="btn-secondary btn"
-    onclick={close}>← Kembali ke daftar</button
-  >
+{#if selected}<div class="flex items-center justify-between gap-3">
+    <button class="btn-secondary btn" onclick={close}>← Kembali ke daftar</button>
+    {#if isAdmin}<button type="button" class="hidden md:inline-flex btn btn-danger tap" disabled={busy} onclick={() => deleteApplication(selected.id)}>Hapus pengajuan</button>{/if}
+  </div>
   <div class="space-y-5">
   <section class="card">
     <p class="text-xs uppercase tracking-[.16em] font-bold text-brand-700 mb-1">Timeline</p>
     <h3 class="font-bold text-lg mb-5">Progres pengajuan</h3>
-    <ol class="space-y-0" aria-label="Progres pengajuan">
+    <div class="min-w-0 pb-2">
+    <ol class="grid grid-cols-7" aria-label="Progres pengajuan">
       {#each ["draft", "submitted", "follow_up_1", "follow_up_2", "follow_up_3", "decision", "realization"] as stage, index}
         {@const event = stage === "submitted" ? selected.events?.find((item) => item.kind === "submitted") : stage === "decision" ? selected.events?.filter((item) => ["approved", "rejected", "revision_requested"].includes(item.kind)).slice(-1)[0] : null}
         {@const follow = stage.startsWith("follow_up_") ? selected.followUps?.find((item) => item.stage === Number(stage.slice(-1))) : null}
@@ -101,90 +170,86 @@
         {@const reached = index === 0 || !!event || !!follow || !!skipped || (stage === "realization" && !!selected.realizations?.length)}
         {@const nextStageReached = index === 0 ? !!selected.events?.some((item) => item.kind === "submitted") : index < 4 ? !!selected.followUps?.find((item) => item.stage === index) || finished : index === 4 ? !!selected.events?.some((item) => ["approved", "rejected"].includes(item.kind)) : !!selected.realizations?.length}
         {@const progressColor = selected.status === "rejected" ? "red" : selected.status === "approved" ? "green" : "brand"}
-        <li class="flex gap-3 min-h-20">
-          <div class="flex flex-col items-center" aria-hidden="true"><span class="grid place-items-center w-8 h-8 shrink-0 rounded-full border-2 font-bold {reached ? progressColor === 'red' ? 'border-status-error bg-status-error text-white' : progressColor === 'green' ? 'border-status-success bg-status-success text-white' : 'border-brand-700 bg-brand-700 text-white' : 'border-slate-300 bg-white text-slate-400'}">{skipped ? "–" : reached ? "✓" : index + 1}</span>{#if index < 6}<span class="w-0.5 grow my-1 {nextStageReached ? progressColor === 'red' ? 'bg-status-error' : progressColor === 'green' ? 'bg-status-success' : 'bg-brand-600' : 'bg-slate-200'}"></span>{/if}</div>
-          <div class="pb-5"><p class="font-semibold {reached ? 'text-brand-950' : 'text-slate-400'}">{stage === "draft" ? "Draf dibuat" : stage === "submitted" ? "Pengajuan dikirim" : stage.startsWith("follow_up_") ? `Follow up ${stage.slice(-1)}` : stage === "decision" ? "Keputusan" : "Realisasi"}</p>
-            {#if stage === "draft"}<p class="text-xs muted">{selected.created_at ? dateTime(selected.created_at) : "Dibuat"}</p>
+        {@const badge = stage === "draft" ? "Selesai" : stage === "submitted" ? event ? "Terkirim" : "Menunggu" : follow ? follow.status === "approved" ? "Diterima" : follow.status === "rejected" ? "Ditolak" : "Menunggu" : skipped ? "Dilewati" : stage === "decision" ? event ? event.kind === "approved" ? "Disetujui" : event.kind === "rejected" ? "Ditolak" : "Perlu revisi" : "Menunggu" : stage === "realization" && selected.realizations?.length ? "Selesai" : "Menunggu"}
+        {@const badgeColor = ["Selesai", "Terkirim", "Diterima", "Disetujui"].includes(badge) ? "bg-green-50 text-status-success" : ["Ditolak", "Perlu revisi"].includes(badge) ? "bg-red-50 text-status-error" : badge === "Dilewati" ? "bg-slate-100 text-slate-600" : "bg-brand-50 text-brand-700"}
+        <li class="relative min-w-0 pr-1 sm:pr-3">
+          {#if index < 6}<span class="absolute left-7 right-0 top-[.85rem] h-0.5 sm:left-8 sm:top-[.95rem] {nextStageReached ? progressColor === 'red' ? 'bg-status-error' : progressColor === 'green' ? 'bg-status-success' : 'bg-brand-600' : 'bg-slate-200'}" aria-hidden="true"></span>{/if}
+          <span class="relative z-10 grid size-7 sm:size-8 place-items-center rounded-full border-2 text-xs sm:text-base font-bold {reached ? progressColor === 'red' ? 'border-status-error bg-status-error text-white' : progressColor === 'green' ? 'border-status-success bg-status-success text-white' : 'border-brand-700 bg-brand-700 text-white' : 'border-slate-300 bg-white text-slate-400'}" aria-hidden="true">{skipped ? "–" : reached ? "✓" : index + 1}</span>
+          <div class="pt-3 min-w-0 break-words"><p class="font-semibold text-[10px] leading-tight sm:text-sm {reached ? 'text-brand-950' : 'text-slate-400'}">{stage === "draft" ? "Draf dibuat" : stage === "submitted" ? "Pengajuan dikirim" : stage.startsWith("follow_up_") ? `Follow up ${stage.slice(-1)}` : stage === "decision" ? "Keputusan" : "Realisasi"}</p><span class="mt-1 inline-block rounded-md px-1.5 py-0.5 text-[9px] font-semibold sm:text-[11px] {badgeColor}">{badge}</span>
+            <div class="hidden sm:block">{#if stage === "draft"}<p class="text-xs muted">{selected.created_at ? dateTime(selected.created_at) : "Dibuat"}</p>
             {:else if event}<p class="text-sm muted">{event.kind === "approved" ? "Disetujui" : event.kind === "rejected" ? "Ditolak" : event.kind === "revision_requested" ? "Perlu revisi" : event.note}</p><time class="text-xs muted">{dateTime(event.created_at)}</time>
-            {:else if follow}<p class="text-sm muted">{follow.status === "approved" ? "Bukti diterima" : follow.status === "rejected" ? "Bukti ditolak" : `Menunggu bukti hingga ${follow.due_on || "tenggat ditentukan"}`}</p>{#if follow.review_note}<p class="text-xs muted">{follow.review_note}</p>{/if}
+            {:else if follow}<p class="text-xs muted">{dateOnly(follow.occurred_at)}{#if follow.due_on && follow.due_on !== follow.occurred_at} s.d. {dateOnly(follow.due_on)}{/if}</p><p class="text-xs muted">{follow.note}</p>{#if follow.review_note}<p class="text-xs muted">Catatan admin: {follow.review_note}</p>{/if}
             {:else if skipped}<p class="text-xs muted">Tidak diperlukan</p>
-            {:else if stage === "realization" && selected.realizations?.length}<p class="text-sm muted">Realisasi disetujui</p><p class="text-xs muted">{selected.realizations[0].occurred_at}</p>
-            {:else}<p class="text-xs muted">Menunggu proses</p>{/if}</div>
+            {:else if stage === "realization" && selected.realizations?.length}<p class="text-xs muted">{dateOnly(selected.realizations[0].occurred_at)}</p>
+            {:else}<p class="text-xs muted">Menunggu proses</p>{/if}</div></div>
         </li>
       {/each}
     </ol>
+    </div>
   </section>
   <section class="card !p-0 overflow-hidden">
     <div class="bg-gradient-to-br from-brand-50 via-brand-100 to-brand-200 text-brand-950 p-6 sm:p-8">
       <div class="flex flex-wrap items-start justify-between gap-3">
-        <div><p class="text-xs uppercase tracking-[.18em] font-bold text-brand-800">Detail pengajuan</p><h2 class="font-bold text-2xl sm:text-3xl mt-2">{selected.proposal_name || "Proposal lama"}</h2><p class="text-brand-800 mt-2">{selected.entity_name}</p></div>
-        <span class="rounded-full px-3 py-1 text-sm font-semibold bg-white/90 text-brand-950">{statusLabels[selected.status] || selected.status}</span>
+        <div><p class="text-xs uppercase tracking-[.18em] font-bold text-brand-800">Detail pengajuan</p><h2 class="font-bold text-2xl sm:text-3xl mt-2">{selected.proposal_name || "Proposal lama"}</h2><p class="text-brand-800 mt-2">{selected.entity_name}{#if selected.owner_name} · Pengaju: {selected.owner_name}{/if}</p></div>
+        <span class="rounded-full px-3 py-1 text-sm font-semibold bg-white/90 text-brand-950">{currentStatus(selected)}</span>
       </div>
     </div>
     <div class="p-5 sm:p-6 space-y-5">
-    <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm"><div class="rounded-xl bg-brand-50 p-4"><p class="muted">Revisi</p><p class="font-bold text-lg">{selected.revision_no}</p></div><div class="rounded-xl bg-brand-50 p-4"><p class="muted">Tanggal masuk</p><p class="font-semibold">{selected.proposal_received_at || "Belum diisi"}</p></div><div class="rounded-xl bg-brand-50 p-4"><p class="muted">Realisasi</p><p class="font-semibold">{selected.realized_amount_idr == null ? "Belum ada" : money(selected.realized_amount_idr)}</p></div></div>
+    <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm"><div class="rounded-xl bg-brand-50 p-4"><p class="muted">Revisi</p><p class="font-bold text-lg">{selected.revision_no}</p></div><div class="rounded-xl bg-brand-50 p-4"><p class="muted">Tanggal masuk</p><p class="font-semibold">{selected.proposal_received_at ? receivedAt(selected.proposal_received_at) : "Belum diisi"}</p></div><div class="rounded-xl bg-brand-50 p-4"><p class="muted">Realisasi</p><p class="font-semibold">{selected.realizations?.length ? money(selected.realizations.reduce((total, item) => total + item.amount_idr, 0)) : "Belum ada"}</p></div></div>
+    {#if isAdmin && selected.status === "draft"}<div class="border-t border-brand-100 pt-4 flex flex-wrap items-end gap-3">
+      <label class="field">Revisi tanggal penerimaan<input type="date" lang="id-ID" bind:value={receivedDate} /></label>
+      <button type="button" class="btn btn-secondary tap" disabled={busy || receivedDate === selected.proposal_received_at?.slice(0, 10)} onclick={() => action("", { proposal_received_at: receivedDate }, "PATCH")}>Simpan tanggal</button>
+    </div>{/if}
     <div class="border-t border-brand-100 pt-4">
-      <h3 class="font-semibold mb-2">Berkas</h3>
-      <div class="space-y-2">{#each selected.attachments || [] as attachment}<div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-brand-100 bg-brand-50 px-3 py-2"><span class="text-sm font-medium">{attachment.purpose.startsWith("follow_up_") ? `Bukti follow up tahap ${attachment.purpose.slice(-1)}` : attachment.purpose} · revisi {attachment.revision_no}</span><button type="button" class="btn btn-secondary tap text-sm" onclick={() => preview(attachment.id, `${attachment.purpose} · revisi ${attachment.revision_no}`)}>Lihat berkas</button></div>{/each}</div>{#if !(selected.attachments || []).length}<p class="muted text-sm mb-3">Belum ada berkas.</p>{/if}{#if ["draft", "revision_requested"].includes(selected.status)}<FilePicker label="Unggah foto bukti, maksimal 5 MB setelah kompresi" onchange={upload} disabled={busy} />{/if}
+      <h3 class="font-semibold mb-2">Berkas proposal dan follow up</h3>
+      <div class="space-y-2">{#each (selected.attachments || []).filter((attachment) => attachment.purpose !== "realisasi") as attachment}<div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-brand-100 bg-brand-50 px-3 py-2"><span class="text-sm font-medium">{attachment.purpose.startsWith("follow_up_") ? `Bukti follow up tahap ${attachment.purpose.slice(-1)}` : attachment.purpose} · revisi {attachment.revision_no}</span><button type="button" class="btn btn-secondary tap text-sm" onclick={() => preview(attachment.id, `${attachment.purpose} · revisi ${attachment.revision_no}`)}>Lihat berkas</button></div>{:else}<p class="muted text-sm mb-3">Belum ada berkas.</p>{/each}</div>{#if isAdmin && ["draft", "revision_requested"].includes(selected.status)}<FilePicker label="Unggah foto bukti, maksimal 5 MB setelah kompresi" onchange={upload} disabled={busy} />{/if}
     </div>
+    {#if isAdmin}<div class="flex flex-wrap items-center justify-between gap-3">
     {#if selected.status === "draft"}<button
         class="btn tap"
         disabled={busy}
-        onclick={() => action("/submit")}>Kirim pengajuan</button
-      >{/if}{#if selected.status === "revision_requested"}<button
+        onclick={() => action("/submit")}>Upload Bukti</button
+      >{:else if selected.status === "revision_requested"}<button
         class="btn tap"
         disabled={busy}
         onclick={() => action("/resubmit")}>Kirim revisi</button
       >{/if}
+      <button type="button" class="btn btn-danger tap ml-auto md:hidden" disabled={busy} onclick={() => deleteApplication(selected.id)}>Hapus pengajuan</button>
+    </div>{/if}
     </div>
   </section>
-  <div class="grid gap-5 md:grid-cols-2">
-  <section class="card">
-    <h3 class="font-bold text-lg mb-4">Follow up</h3>
-    {#each selected.followUps || [] as follow}<div class="rounded-lg bg-brand-50 p-3 mb-2"><p class="text-sm font-semibold">Tahap {follow.stage} · {follow.occurred_at}</p><p class="text-sm muted">{follow.note}</p><p class="text-xs muted mt-1">Tenggat: {follow.due_on || "—"} · {follow.status === "approved" ? "Bukti diterima" : follow.status === "rejected" ? "Bukti ditolak" : "Menunggu bukti"}</p>{#if follow.review_note}<p class="text-xs muted">Catatan admin: {follow.review_note}</p>{/if}{#if !isAdmin && follow.status === "pending" && selected.status !== "rejected"}<div class="mt-3"><FilePicker label={`Unggah bukti follow up tahap ${follow.stage}`} onchange={(event) => upload(event, `follow_up_${follow.stage}`)} disabled={busy} /></div>{/if}</div>{:else}<p class="text-sm muted">Belum ada follow up.</p>{/each}
-  </section>
-  <section class="card">
-    <h3 class="font-bold text-lg mb-4">Realisasi</h3>
-    {#each selected.realizations || [] as realization}<p
-        class="text-sm py-1"
-      >
-        {realization.occurred_at} · {money(realization.amount_idr)}
-      </p>{:else}<p class="text-sm muted">Belum ada realisasi.</p>{/each}
-  </section>
-  </div>
-  {#if isAdmin && selected.status === "submitted"}<section
-      class="card space-y-3"
-    >
-      <h3 class="font-bold">Keputusan</h3>
-      <label class="field"
-        >Hasil<select bind:value={decision}
-          ><option value="approved">Setujui</option><option
-            value="revision_requested">Minta revisi</option
-          ><option value="rejected">Tolak</option></select
-        ></label
-      ><label class="field"
-        >Alasan / catatan<textarea bind:value={reason} rows="3"
-        ></textarea></label
-      >{#if selected.followUps?.at(-1)?.status !== "approved"}<p class="rounded-lg bg-amber-50 border border-amber-200 p-3 text-sm text-status-pending">Terima bukti Follow up terakhir sebelum menyetujui pengajuan.</p>{/if}<button
-        class="btn tap"
-        disabled={busy || (decision === "approved" && selected.followUps?.at(-1)?.status !== "approved")}
-        onclick={() => action("/decision", { decision, reason })}
-        >Simpan keputusan</button
-      >
-    </section>{/if}
-  {#if selected.status === "approved"}<section class="card space-y-3">
-    <h3 class="font-bold">Realisasi pengajuan</h3>
-    {#if selected.realizationRequest}<p class="text-sm">Jenis: {selected.realizationRequest.kind === "money" ? "Uang" : selected.realizationRequest.kind === "service" ? "Jasa" : "Barang"} · Status: {selected.realizationRequest.status === "pending" ? "Menunggu persetujuan" : selected.realizationRequest.status === "approved" ? "Disetujui" : "Ditolak"}</p>
-      {#if selected.realizationRequest.description}<p>{selected.realizationRequest.description}</p>{/if}
-      {#if selected.realizationRequest.review_note}<p class="text-sm muted">Catatan admin: {selected.realizationRequest.review_note}</p>{/if}
-    {/if}
-    {#if !isAdmin && (!selected.realizationRequest || selected.realizationRequest.status === "rejected")}
+  {#if isAdmin && selected.status === "submitted" && selected.followUps?.at(-1)?.status === "approved"}<section class="card flex flex-wrap items-center justify-between gap-4">
+    <div><h3 class="font-bold">Follow up berhasil</h3><p class="text-sm muted mt-1">Setujui pengajuan untuk melanjutkan ke realisasi.</p></div>
+    <button class="btn tap" disabled={busy} onclick={() => action("/decision", { decision: "approved", reason: "Follow up diterima" })}>Lanjut ke realisasi</button>
+  </section>{/if}
+  {#if selected.status === "approved"}<section class="card !p-5 sm:!p-6 space-y-5">
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div><p class="text-xs font-bold uppercase tracking-widest text-brand-700">Realisasi</p><h3 class="mt-1 text-lg font-bold text-brand-950">Detail realisasi</h3></div>
+      {#if selected.realizationRequest}<span class="rounded-full px-3 py-1 text-xs font-semibold {selected.realizationRequest.status === 'approved' ? 'bg-green-50 text-status-success' : selected.realizationRequest.status === 'rejected' ? 'bg-red-50 text-status-error' : 'bg-amber-50 text-status-pending'}">{selected.realizationRequest.status === "pending" ? "Menunggu persetujuan" : selected.realizationRequest.status === "approved" ? "Disetujui" : "Ditolak"}</span>{/if}
+    </div>
+    {#if selected.realizationRequest}<div class="grid gap-4 rounded-xl bg-brand-50 p-4 sm:grid-cols-[10rem_1fr]">
+      <div><p class="text-xs muted">Bentuk realisasi</p><p class="mt-1 font-semibold text-brand-950">{selected.realizationRequest.kind === "money" ? "Uang" : selected.realizationRequest.kind === "service" ? "Jasa" : "Barang"}</p></div>
+      {#if selected.realizationRequest.description}<div><p class="text-xs muted">Deskripsi</p><p class="mt-1 text-sm text-brand-950">{selected.realizationRequest.description}</p></div>{/if}
+      {#if selected.realizationRequest.review_note}<div class="sm:col-span-2 border-t border-brand-200 pt-3"><p class="text-xs muted">Catatan admin</p><p class="mt-1 text-sm text-brand-950">{selected.realizationRequest.review_note}</p></div>{/if}
+    </div>{/if}
+    {#if isAdmin && selected.realizations?.length}<details class="border-t border-brand-100 pt-4 text-sm">
+      <summary class="cursor-pointer font-semibold text-brand-700" onclick={() => editRealizedDate = selected.realizations?.[0]?.occurred_at || ""}>Ubah tanggal realisasi</summary>
+      <div class="mt-3 flex flex-wrap items-end gap-3"><label class="field">Tanggal realisasi<DateInput bind:value={editRealizedDate} required /></label><button type="button" class="btn btn-secondary tap" disabled={busy || !editRealizedDate || editRealizedDate === selected.realizations[0].occurred_at} onclick={() => action("/realization-date", { occurred_at: editRealizedDate, previous_date: selected.realizations?.[0]?.occurred_at }, "PATCH")}>Simpan tanggal</button></div>
+    </details>{/if}
+    {#if (selected.attachments || []).some((attachment) => attachment.purpose === "realisasi")}<div class="border-t border-brand-100 pt-4" aria-label="Foto realisasi tersimpan">
+      <h4 class="mb-3 text-sm font-bold text-brand-950">Bukti foto realisasi</h4>
+      <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{#each (selected.attachments || []).filter((attachment) => attachment.purpose === "realisasi") as proof, index}<div class="overflow-hidden rounded-xl border border-brand-200 bg-brand-50">
+        <button type="button" class="block w-full text-left" onclick={() => preview(proof.id, `Bukti realisasi, foto ${index + 1}`)} aria-label={`Lihat foto ${index + 1} realisasi`}><img src={`/api/attachments/${proof.id}`} alt="" loading="lazy" class="h-32 w-full object-cover" /><span class="block px-3 py-2 text-sm font-semibold text-brand-700">Foto {index + 1} · Lihat</span></button>
+        {#if isAdmin && !selected.realizations?.length && (!selected.realizationRequest || selected.realizationRequest.status === "rejected")}<button type="button" class="table-action table-action-danger tap px-3 pb-2" disabled={busy} onclick={() => deleteAttachment(proof.id)} aria-label={`Hapus foto ${index + 1} realisasi`}>Hapus</button>{/if}
+      </div>{/each}</div>
+    </div>{/if}
+    {#if isAdmin && (!selected.realizationRequest || selected.realizationRequest.status === "rejected")}
       <FilePicker label="Bukti realisasi" onchange={(e) => upload(e, "realisasi")} disabled={busy} />
       <form class="space-y-3" onsubmit={(e) => { e.preventDefault(); action("/realization-request", { kind: realizationKind, description: realizationDescription, amount_idr: realizationKind === "money" ? Number(amount) : null, occurred_at: realizationDate }); }}>
         <label class="field">Bentuk realisasi<select bind:value={realizationKind}><option value="money">Uang</option><option value="service">Jasa</option><option value="goods">Barang</option></select></label>
         <label class="field">Deskripsi<textarea bind:value={realizationDescription} required={realizationKind !== "money"}></textarea></label>
         {#if realizationKind === "money"}<label class="field">Nominal Rp<input type="number" min="1" step="1" bind:value={amount} required /></label>{/if}
-        <label class="field">Tanggal realisasi<input type="date" bind:value={realizationDate} required /></label>
+        <label class="field">Tanggal realisasi<DateInput bind:value={realizationDate} required /></label>
         <button class="btn tap" disabled={busy}>Ajukan realisasi</button>
       </form>
     {/if}
@@ -193,42 +258,73 @@
       <div class="flex gap-2"><button class="btn tap" disabled={busy} onclick={() => action("/realization-decision", { decision: "approved", note: reviewNote })}>Setujui realisasi</button><button class="btn btn-secondary tap" disabled={busy} onclick={() => action("/realization-decision", { decision: "rejected", note: reviewNote })}>Tolak realisasi</button></div>
     {/if}
   </section>{/if}
-  {#if isAdmin && ["submitted", "revision_requested"].includes(selected.status)}<section class="grid md:grid-cols-2 gap-4">
+  {#if isAdmin && ["submitted", "revision_requested"].includes(selected.status)}<section class="space-y-4">
       {#if !selected.followUps?.length}
       <form
-        class="card space-y-3"
+        class="card !p-5 sm:!p-6 space-y-5"
         onsubmit={(e) => {
           e.preventDefault();
           action("/follow-ups", {
             occurred_at: followDate,
             note: followNote,
-            due_on: followDue,
+            due_on: followMode === "single" ? followDate : followDue,
           });
         }}
       >
-        <h3 class="font-bold">Mulai Follow up 1</h3>
+        <div><h3 class="font-bold text-lg">Mulai Follow up 1</h3><p class="text-sm muted mt-1">Tentukan waktu kegiatan. Bukti foto dapat diunggah setelah periode disimpan.</p></div>
+        <div class="grid gap-4 sm:grid-cols-2"><label class="field">Periode<select bind:value={followMode}><option value="single">Satu hari</option><option value="range">Rentang tanggal</option></select></label>
         <label class="field"
-          >Tanggal<input
-            type="date"
+          >{followMode === "single" ? "Tanggal follow up" : "Tanggal mulai"}<input type="date" lang="id-ID"
             bind:value={followDate}
             required
           /></label
-        ><label class="field"
-          >Catatan<textarea bind:value={followNote} required
-          ></textarea></label><label class="field">Batas unggah bukti<input type="date" bind:value={followDue} required /></label
-        ><button class="btn tap" disabled={busy}>Simpan</button>
+        >{#if followMode === "range"}<label class="field">Tanggal selesai<input type="date" lang="id-ID" min={followDate} bind:value={followDue} required /></label>{/if}</div>
+        <label class="field">Catatan kegiatan<textarea bind:value={followNote} rows="3" required></textarea></label>
+        <div class="flex justify-end border-t border-brand-100 pt-4"><button class="btn tap" disabled={busy}>Simpan periode follow up</button></div>
       </form>
       {:else if selected.followUps.at(-1)?.status === "pending"}
         {@const currentFollow = selected.followUps.at(-1)!}
-        <div class="card space-y-3">
-          <h3 class="font-bold">Tinjau Follow up {currentFollow.stage}</h3>
-          <p class="text-sm muted">Batas bukti: {currentFollow.due_on || "Belum ditentukan"}</p>
-          <p class="text-sm">{(selected.attachments || []).filter((attachment) => attachment.purpose === `follow_up_${currentFollow.stage}`).length} bukti diunggah</p>
-          <label class="field">Ubah batas unggah<input type="date" bind:value={extendDue} min={new Date().toISOString().slice(0, 10)} /></label>
-          <button type="button" class="btn btn-secondary tap" disabled={busy || !extendDue} onclick={() => action(`/follow-ups/${currentFollow.stage}`, { due_on: extendDue }, "PATCH")}>Simpan batas baru</button>
-          <label class="field">Catatan penilaian<textarea bind:value={reviewNote}></textarea></label>
-          {#if currentFollow.stage < 3}<label class="field">Batas Follow up {currentFollow.stage + 1} bila ditolak<input type="date" bind:value={nextDue} /></label>{/if}
-          <div class="flex flex-wrap gap-2"><button type="button" class="btn tap" disabled={busy} onclick={() => action(`/follow-ups/${currentFollow.stage}/review`, { decision: "approved", note: reviewNote })}>Terima bukti</button><button type="button" class="btn btn-secondary tap" disabled={busy || !reviewNote || (currentFollow.stage < 3 && !nextDue)} onclick={() => action(`/follow-ups/${currentFollow.stage}/review`, { decision: "rejected", note: reviewNote, next_due_on: nextDue })}>Tolak bukti</button></div>
+        {@const proofs = (selected.attachments || []).filter((attachment) => attachment.purpose === `follow_up_${currentFollow.stage}`)}
+        {@const proofCount = proofs.length}
+        <div class="card !p-5 sm:!p-6 space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div><h3 class="font-bold text-lg">Follow up {currentFollow.stage}</h3><p class="text-sm muted mt-1">{dateOnly(currentFollow.occurred_at)}{#if currentFollow.due_on && currentFollow.due_on !== currentFollow.occurred_at} s.d. {dateOnly(currentFollow.due_on)}{/if}</p></div>
+            <span class="rounded-full bg-amber-50 px-3 py-1 text-xs font-bold text-status-pending">Menunggu penilaian</span>
+          </div>
+          <div class="grid gap-6 border-t border-brand-100 pt-5 lg:grid-cols-2">
+          <div class="space-y-3">
+            <div><p class="font-semibold">1. Bukti foto</p><p class="text-sm muted">Unggah foto kegiatan sebelum memilih hasil.</p></div>
+            <FilePicker label="Upload bukti follow up" onchange={(event) => upload(event, `follow_up_${currentFollow.stage}`)} disabled={busy} />
+            <p class="text-sm {proofCount ? 'text-status-success' : 'text-status-pending'}" role="status">{proofCount ? `${proofCount} foto tersimpan.` : "Belum ada foto. Unggah minimal satu foto."}</p>
+            {#if proofCount}<div class="space-y-2" aria-label="Foto follow up tersimpan">
+              {#each proofs as proof, index}<div class="flex flex-wrap items-center gap-3 rounded-xl border border-brand-200 bg-brand-50 p-2">
+                <img src={`/api/attachments/${proof.id}`} alt="" loading="lazy" class="size-12 rounded-lg object-cover" />
+                <span class="mr-auto text-sm font-medium">Foto {index + 1}</span>
+                <button type="button" class="table-action tap" onclick={() => preview(proof.id, `Bukti Follow up ${currentFollow.stage}, foto ${index + 1}`)}>Lihat</button>
+                <button type="button" class="table-action table-action-danger tap" disabled={busy} onclick={() => deleteAttachment(proof.id)} aria-label={`Hapus foto ${index + 1} Follow up ${currentFollow.stage}`}>Hapus</button>
+              </div>{/each}
+            </div>{/if}
+          </div>
+          <div class="space-y-3 lg:border-l lg:border-brand-100 lg:pl-6">
+            <div><p class="font-semibold">2. Hasil penilaian</p><p class="text-sm muted">Pilih satu hasil setelah bukti foto diperiksa.</p></div>
+            <div class="flex flex-wrap gap-2" role="group" aria-label="Hasil penilaian follow up">
+              <button type="button" class="btn tap {reviewMode === 'approved' ? '' : 'btn-secondary'}" aria-pressed={reviewMode === "approved"} disabled={busy || !proofCount} onclick={() => reviewMode = "approved"}>Bukti diterima</button>
+              <button type="button" class="btn tap {reviewMode === 'rejected' ? 'btn-danger' : 'btn-secondary'}" aria-pressed={reviewMode === "rejected"} disabled={busy || !proofCount} onclick={() => reviewMode = "rejected"}>Bukti ditolak</button>
+            </div>
+            {#if reviewMode === "approved"}
+              <p class="rounded-lg bg-green-50 p-3 text-sm text-status-success">Bukti diterima. Setelah disimpan, tombol “Lanjut ke realisasi” akan muncul.</p>
+              <button type="button" class="btn tap" disabled={busy} onclick={() => action(`/follow-ups/${currentFollow.stage}/review`, { decision: "approved" })}>Simpan: bukti diterima</button>
+            {:else if reviewMode === "rejected"}
+              <label class="field">Alasan penolakan<textarea bind:value={reviewNote} rows="3" required placeholder="Jelaskan bukti yang perlu diperbaiki"></textarea></label>
+              {#if currentFollow.stage < 3}<label class="field">Tanggal Follow up {currentFollow.stage + 1}<input type="date" lang="id-ID" bind:value={nextDue} required /></label>{/if}
+              <button type="button" class="btn btn-danger tap" disabled={busy || !reviewNote.trim() || (currentFollow.stage < 3 && !nextDue)} onclick={() => action(`/follow-ups/${currentFollow.stage}/review`, { decision: "rejected", note: reviewNote, next_due_on: nextDue })}>Simpan: bukti ditolak{currentFollow.stage < 3 ? `, lanjut Follow up ${currentFollow.stage + 1}` : ", pengajuan gagal"}</button>
+            {/if}
+          </div>
+          </div>
+          <details class="border-t border-brand-100 pt-4 text-sm">
+            <summary class="cursor-pointer font-semibold text-brand-700" onclick={() => { editFollowStart = currentFollow.occurred_at; extendDue = currentFollow.due_on || currentFollow.occurred_at; }}>Ubah tanggal follow up {currentFollow.stage}</summary>
+            <div class="mt-3 space-y-3"><div class="grid gap-3 sm:grid-cols-2"><label class="field">Tanggal mulai<input type="date" lang="id-ID" bind:value={editFollowStart} required /></label><label class="field">Tanggal selesai<input type="date" lang="id-ID" bind:value={extendDue} min={editFollowStart} required /></label></div><button type="button" class="btn btn-secondary tap" disabled={busy || !editFollowStart || !extendDue || extendDue < editFollowStart || (editFollowStart === currentFollow.occurred_at && extendDue === currentFollow.due_on)} onclick={() => action(`/follow-ups/${currentFollow.stage}`, { occurred_at: editFollowStart, due_on: extendDue }, "PATCH")}>Simpan tanggal</button></div>
+          </details>
         </div>
       {/if}
     </section>{/if}
@@ -239,32 +335,32 @@
     <a href={`/api/attachments/${previewId}`} target="_blank" rel="noreferrer" class="table-action inline-block mt-4">Buka di tab baru</a>
   </dialog>
 {:else}
-  <section class="space-y-4">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <h2 class="font-bold text-lg">Daftar pengajuan</h2>
-      <button class="btn tap" onclick={() => createDialog.showModal()}>Pengajuan baru</button>
+  <section class="card !p-0 overflow-hidden">
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-brand-100 px-5 py-4 sm:px-6">
+      <div><h2 class="font-bold text-lg">Daftar pengajuan</h2><p class="text-sm muted mt-1">Pantau semua proposal yang diajukan.</p></div>
+      <div class="flex flex-wrap items-center gap-3"><span class="rounded-lg bg-brand-50 px-3 py-2 text-sm font-bold text-brand-700" role="status">{filteredApplications.length} pengajuan ditemukan</span><button class="btn tap" onclick={showCreate}>Pengajuan baru</button></div>
     </div>
-    <div class="card space-y-3">
-      <h3 class="font-semibold">Cari dan filter</h3>
+    <div class="space-y-3 px-5 py-5 sm:px-6">
+      <h3 class="font-semibold text-sm">Cari dan filter</h3>
       <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <label class="field">Nama entitas<input type="search" placeholder="Cari nama" bind:value={searchName} oninput={() => page = 1} /></label>
         <label class="field">Status<select bind:value={statusFilter} onchange={() => page = 1}>
           <option value="">Semua status</option>
-          {#each Object.entries(statusLabels) as [value, label]}<option {value}>{label}</option>{/each}
+          {#each statusOptions as label}<option value={label}>{label}</option>{/each}
         </select></label>
         <label class="field">Realisasi minimum (Rp)<input type="number" min="0" step="1" bind:value={minAmount} oninput={() => page = 1} /></label>
         <label class="field">Realisasi maksimum (Rp)<input type="number" min="0" step="1" bind:value={maxAmount} oninput={() => page = 1} /></label>
-        <label class="field">Tanggal proposal dari<input type="date" bind:value={fromDate} onchange={() => page = 1} /></label>
-        <label class="field">Tanggal proposal sampai<input type="date" bind:value={toDate} onchange={() => page = 1} /></label>
+        <label class="field">Tanggal proposal dari<input type="date" lang="en-GB" bind:value={fromDate} onchange={() => page = 1} /></label>
+        <label class="field">Tanggal proposal sampai<input type="date" lang="en-GB" bind:value={toDate} onchange={() => page = 1} /></label>
       </div>
       <button class="btn btn-secondary tap" onclick={clearFilters}>Reset filter</button>
     </div>
-    <p class="text-sm muted" role="status">{filteredApplications.length} pengajuan ditemukan</p>
-    <div class="table-scroll card">
+    <div class="table-scroll border-t border-brand-100 px-5 sm:px-6">
       <table class="data-table">
         <thead><tr>
           <th scope="col">Nama entitas</th>
           <th scope="col">Proposal</th>
+          <th scope="col">Pengaju</th>
           <th scope="col">Status</th>
           <th scope="col">Revisi</th>
           <th scope="col">Tanggal proposal</th>
@@ -276,45 +372,53 @@
             <tr>
               <td class="font-semibold">{proposal.entity_name}</td>
               <td>{proposal.proposal_name || "Proposal lama"}</td>
-              <td>{statusLabels[proposal.status] || proposal.status}</td>
+              <td>{proposal.owner_name || "—"}</td>
+              <td><span class="inline-flex max-w-52 rounded-full border px-3 py-1 text-xs font-semibold leading-snug {statusBadgeClass(proposal)}">{statusBadgeText(proposal)}</span></td>
               <td>{proposal.revision_no}</td>
-              <td>{proposal.proposal_received_at || "—"}</td>
+              <td>{proposal.proposal_received_at ? receivedAt(proposal.proposal_received_at) : "—"}</td>
               <td>{proposal.realized_amount_idr == null ? "Belum ada" : money(proposal.realized_amount_idr)}</td>
               <td><button class="table-action tap" onclick={() => open(proposal.id)} aria-label="Lihat pengajuan {proposal.entity_name}">Lihat</button></td>
             </tr>
           {:else}
-            <tr><td colspan="7" class="muted">Tidak ada pengajuan sesuai filter.</td></tr>
+            <tr><td colspan="8" class="muted">Tidak ada pengajuan sesuai filter.</td></tr>
           {/each}
         </tbody>
       </table>
     </div>
-    {#if pageCount > 1}<div class="flex items-center justify-between gap-3">
+    {#if pageCount > 1}<div class="flex items-center justify-between gap-3 border-t border-brand-100 px-5 py-4 sm:px-6">
       <button class="btn btn-secondary tap" disabled={page === 1} onclick={() => page--}>Sebelumnya</button>
       <span class="text-sm muted">Halaman {page} dari {pageCount}</span>
       <button class="btn btn-secondary tap" disabled={page === pageCount} onclick={() => page++}>Berikutnya</button>
     </div>{/if}
   </section>
-  <dialog bind:this={createDialog} class="form-dialog" aria-labelledby="proposal-dialog-title">
+  {#if isAdmin}<dialog bind:this={createDialog} class="form-dialog" aria-labelledby="proposal-dialog-title">
     <div class="flex items-start justify-between gap-3 mb-5">
       <h2 id="proposal-dialog-title" class="font-bold text-xl">Pengajuan baru</h2>
       <button type="button" class="btn btn-secondary tap" aria-label="Tutup" onclick={() => createDialog.close()}>Tutup</button>
     </div>
     {#if error}<div class="toast toast-error dialog-toast" role="alert">{error}</div>{/if}
-    <form class="space-y-4" onsubmit={(event) => { event.preventDefault(); createApplication(); }}>
-      <label class="field">Proposal<select bind:value={proposalId} required>
-        <option value="">Pilih proposal aktif</option>
-        {#each proposals.filter((proposal) => proposal.effective_status === "active") as proposal}<option value={proposal.id}>{proposal.name}</option>{/each}
-      </select></label>
-      {#if !proposals.some((proposal) => proposal.effective_status === "active")}<p class="muted text-sm">Belum ada proposal aktif. Admin utama perlu membuka proposal terlebih dahulu.</p>{/if}
-      {#if isAdmin}<label class="field">Entitas<select bind:value={proposalEntity} required>
-        <option value="">Pilih entitas</option>
-        {#each entities as entity}<option value={entity.id}>{entity.name}</option>{/each}
-      </select></label>{:else}<p class="text-sm"><strong>Instansi:</strong> {organizationName}</p>{/if}
-      <label class="field">Tanggal proposal masuk<input type="date" bind:value={proposalDate} /></label>
-      <div class="flex justify-end gap-2 pt-3 border-t border-brand-100">
-        <button type="button" class="btn btn-secondary tap" onclick={() => createDialog.close()}>Batal</button>
-        <button type="submit" class="btn tap" disabled={busy || !proposals.some((proposal) => proposal.effective_status === "active")}>Buat draf</button>
+    <form class="space-y-4" onsubmit={(event) => { event.preventDefault(); if (createStep === 3) createApplication(); }}>
+      <div class="space-y-2"><p class="text-xs font-bold uppercase tracking-wide text-brand-700">Langkah {createStep} dari 3</p><div class="grid grid-cols-3 gap-2" aria-label={`Progres pengajuan baru, langkah ${createStep} dari 3`}>{#each [1, 2, 3] as step}<span class="h-1.5 rounded-full {step <= createStep ? 'bg-brand-700' : 'bg-brand-100'}"></span>{/each}</div></div>
+      {#if createStep === 1}
+        <h3 class="font-semibold">Pilih proposal</h3>
+        <SearchSelect label="Proposal" placeholder="Cari dan pilih proposal aktif" items={availableProposals} bind:value={proposalId} />
+        <p class="text-xs muted">Klik kolom untuk melihat proposal terbaru, lalu pilih satu hasil.</p>
+        {#if !availableProposals.length}<p class="muted text-sm">Belum ada proposal aktif. Admin utama perlu membuka proposal terlebih dahulu.</p>{/if}
+      {:else if createStep === 2}
+        <h3 class="font-semibold">Pilih entitas dan pengaju</h3>
+        <SearchSelect label="Entitas" placeholder="Cari dan pilih entitas" items={entities} bind:value={proposalEntity} />
+        <SearchSelect label="Nama pengaju" placeholder="Cari dan pilih pengguna" items={availableUsers} bind:value={proposalOwner} />
+        {#if !availableUsers.length}<p class="text-sm muted">Belum ada pengguna aktif. Tambahkan pengguna sebelum membuat pengajuan.</p>{/if}
+      {:else}
+        <h3 class="font-semibold">Tanggal proposal masuk</h3>
+        <label class="field">Pilih tanggal<input type="date" lang="id-ID" bind:value={proposalDate} required /></label>
+        {#if proposalDate}<p class="text-xs muted">Terpilih: {dateOnly(proposalDate)}</p>{/if}
+      {/if}
+      <div class="flex items-center justify-between gap-2 pt-3 border-t border-brand-100">
+        <button type="button" class="btn btn-secondary tap" onclick={() => createStep > 1 ? createStep-- : createDialog.close()}>← Kembali</button>
+        {#if createStep < 3}<button type="button" class="btn tap" disabled={busy || (createStep === 1 ? !proposalId : !proposalEntity || !proposalOwner)} onclick={() => createStep++}>Berikutnya</button>
+        {:else}<button type="submit" class="btn tap" disabled={busy || !proposalDate}>Buat draf</button>{/if}
       </div>
     </form>
-  </dialog>
+  </dialog>{/if}
 {/if}

@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { dateOnly } from "../lib/format";
   import type { Proposal, ProposalInput } from "../lib/types";
   import FilePicker from "./FilePicker.svelte";
+  import DateInput from "./DateInput.svelte";
 
   export let proposals: Proposal[];
   export let isAdmin: boolean;
@@ -56,7 +58,7 @@
 
 <section class="card space-y-4">
   <div class="flex flex-wrap items-center justify-between gap-3">
-    <div><h2 class="font-bold">Daftar proposal</h2><p class="muted text-sm">Pilih proposal aktif untuk membuat pengajuan.</p></div>
+    <div><h2 class="font-bold">Daftar proposal</h2><p class="muted text-sm">{isAdmin ? "Kelola proposal dan buat pengajuan." : "Lihat proposal aktif dan status pengajuan Anda."}</p></div>
     {#if isAdmin}<button class="btn tap" onclick={startCreate}>Tambah proposal</button>{/if}
   </div>
   <div class="grid gap-3 sm:grid-cols-2">
@@ -77,8 +79,8 @@
           <div class="p-4 space-y-3">
             <div class="flex items-start gap-3"><img src={proposal.thumbnail_url || "/proposal-thumbnail.svg"} alt="" class="h-14 w-16 rounded-lg object-cover" /><div><h3 class="font-semibold">{proposal.name}</h3><p class="text-sm muted">{proposal.effective_status === "active" ? "Aktif" : proposal.effective_status === "scheduled" ? "Terjadwal" : "Tutup"}</p></div></div>
             <p class="text-sm">{proposal.description || "Belum ada deskripsi."}</p>
-            {#if proposal.starts_on && proposal.ends_on}<p class="text-sm muted">{proposal.starts_on} s.d. {proposal.ends_on}</p>{/if}
-            {#if proposal.effective_status === "active"}<button class="btn tap" onclick={() => chooseProposal(proposal.id)}>Pilih proposal</button>{/if}
+            {#if proposal.starts_on && proposal.ends_on}<p class="text-sm muted">{dateOnly(proposal.starts_on)} s.d. {dateOnly(proposal.ends_on)}</p>{/if}
+            <button class="btn tap" onclick={() => chooseProposal(proposal.id)}>Lihat status</button>
           </div>
         </article>
       {:else}<p class="muted">Tidak ada proposal sesuai filter.</p>{/each}
@@ -92,7 +94,7 @@
           <tr>
             <td><div class="flex items-center gap-3"><img src={proposal.thumbnail_url || "/proposal-thumbnail.svg"} alt="" class="h-12 w-16 rounded-lg object-cover" /><span class="font-semibold">{proposal.name}</span></div></td>
             <td>{proposal.description || "—"}</td>
-            <td>{proposal.starts_on && proposal.ends_on ? `${proposal.starts_on} s.d. ${proposal.ends_on}` : "—"}</td>
+            <td>{proposal.starts_on && proposal.ends_on ? `${dateOnly(proposal.starts_on)} s.d. ${dateOnly(proposal.ends_on)}` : "—"}</td>
             <td>{proposal.effective_status === "active" ? "Aktif" : proposal.effective_status === "scheduled" ? "Terjadwal" : "Tutup"}</td>
             <td><div class="flex gap-3 whitespace-nowrap">
               {#if proposal.effective_status === "active"}<button class="table-action tap" onclick={() => chooseProposal(proposal.id)}>Pilih</button>{/if}
@@ -128,8 +130,8 @@
       <FilePicker label="Background (opsional)" onchange={(event) => background = (event.currentTarget as HTMLInputElement).files?.[0] || null} />
       <label class="field">Status<select bind:value={status}><option value="active">Aktif</option><option value="scheduled">Terjadwal</option><option value="closed">Tutup</option></select></label>
       {#if status === "scheduled"}
-        <label class="field">Tanggal mulai<input type="date" bind:value={startsOn} required /></label>
-        <label class="field">Tanggal akhir<input type="date" bind:value={endsOn} min={startsOn} required /></label>
+        <label class="field">Tanggal mulai<DateInput bind:value={startsOn} required /></label>
+        <label class="field">Tanggal akhir<DateInput bind:value={endsOn} min={startsOn} required /></label>
       {/if}
       <div class="flex justify-end gap-2 pt-3 border-t border-brand-100">
         <button type="button" class="btn btn-secondary tap" onclick={() => createDialog.close()}>Batal</button>
@@ -150,8 +152,8 @@
       <FilePicker label="Ganti background (opsional)" onchange={(event) => background = (event.currentTarget as HTMLInputElement).files?.[0] || null} />
       <label class="field">Status<select bind:value={status}><option value="active">Aktif</option><option value="scheduled">Terjadwal</option><option value="closed">Tutup</option></select></label>
       {#if status === "scheduled"}
-        <label class="field">Tanggal mulai<input type="date" bind:value={startsOn} required /></label>
-        <label class="field">Tanggal akhir<input type="date" bind:value={endsOn} min={startsOn} required /></label>
+        <label class="field">Tanggal mulai<DateInput bind:value={startsOn} required /></label>
+        <label class="field">Tanggal akhir<DateInput bind:value={endsOn} min={startsOn} required /></label>
       {/if}
       <div class="flex justify-end gap-2 pt-3 border-t border-brand-100">
         <button type="button" class="btn btn-secondary tap" onclick={() => editDialog.close()}>Batal</button>
