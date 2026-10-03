@@ -4,9 +4,10 @@
   export let disabled = false;
   let input: HTMLInputElement;
   let filename = "Belum ada gambar dipilih";
-  function changed(event: Event) {
+  async function changed(event: Event) {
     filename = input.files?.[0]?.name || "Belum ada gambar dipilih";
-    onchange(event);
+    await onchange(event);
+    if (!input.value) filename = "Belum ada gambar dipilih";
   }
 </script>
 

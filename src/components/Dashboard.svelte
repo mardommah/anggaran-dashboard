@@ -6,25 +6,20 @@
 
   const percent = (count: number, total: number) =>
     total ? Math.round((count / total) * 100) : 0;
-  const followCount = (stage: number) =>
-    dashboard.followUps.find((item) => item.stage === stage)?.count || 0;
   $: entityTotal = dashboard.proposals + dashboard.pending;
   $: participation = percent(dashboard.proposals, entityTotal);
   $: topDonors = dashboard.lists.donors.slice(0, 8);
   $: largestDonation = Math.max(0, ...topDonors.map((item) => item.amount_idr));
-  $: stages = [
-    { label: "Penyumbang", count: dashboard.donors },
-    ...[1, 2, 3].map((stage) => ({ label: `Follow up ${stage}`, count: followCount(stage) })),
-  ];
+  $: stages = dashboard.progress;
   $: groups = [
     { title: "Penyumbang", description: "Entitas dengan realisasi", items: dashboard.lists.donors, count: dashboard.donors },
     { title: "Proposal masuk", description: "Entitas yang sudah mengajukan", items: dashboard.lists.proposals, count: dashboard.proposals },
     { title: "Belum masuk", description: "Entitas tanpa pengajuan", items: dashboard.lists.pending, count: dashboard.pending },
-    ...[1, 2, 3].map((stage) => ({
-      title: `Follow up ${stage}`,
-      description: "Entitas dalam tahap ini",
-      items: dashboard.lists.followUps.filter((item) => item.stage === stage),
-      count: followCount(stage),
+    ...dashboard.progress.filter((stage) => stage.count > 0).map((stage) => ({
+      title: stage.label,
+      description: "Posisi proses terakhir",
+      items: dashboard.lists.progress[stage.key] || [],
+      count: stage.count,
     })),
   ];
 </script>
@@ -80,7 +75,7 @@
     <article class="card !p-5 sm:!p-6" aria-labelledby="progress-heading">
       <p class="text-xs font-bold uppercase tracking-widest text-brand-700">Alur pengajuan</p>
       <h2 id="progress-heading" class="mt-1 text-lg font-bold text-brand-950">Capaian per tahap</h2>
-      <p class="mt-1 text-sm muted">Persentase dari {dashboard.proposals} entitas pengaju. Tahap dapat tumpang tindih.</p>
+      <p class="mt-1 text-sm muted">Posisi terakhir dari {dashboard.proposals} entitas pengaju. Setiap entitas dihitung sekali.</p>
       <div class="mt-7 space-y-5">
         {#each stages as step}
           {@const rate = percent(step.count, dashboard.proposals)}

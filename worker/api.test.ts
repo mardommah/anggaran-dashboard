@@ -86,6 +86,7 @@ test('alur lengkap: admin, akses, revisi, bukti, realisasi, dashboard', async ()
   expect((await call('/api/setup','POST',{email:'other@example.test',name:'Other',password:'Abcdef1!'},'',{'x-setup-key':'setup-test'})).status).toBe(409);
   expect((await call('/api/login','POST',{email:'admin@example.test',password:'salah'})).status).toBe(401);
   const admin=(await call('/api/login','POST',{email:'admin@example.test',password:'Abcdef1!'})).cookie;
+  const progressCount=async (key:string) => ((await call('/api/dashboard','GET',undefined,admin)).result!.progress as Array<{key:string;count:number}>).find((item)=>item.key===key)?.count;
   expect(admin).toStartWith('session=');
   expect((await call('/api/users','POST',{name:'User',email:'user@example.test',password:'Abcdef1'},admin)).status).toBe(400);
   expect((await call('/api/users','POST',{name:'User',email:'user@example.test',password:'Abcdef1!'},admin)).status).toBe(201);
@@ -94,6 +95,7 @@ test('alur lengkap: admin, akses, revisi, bukti, realisasi, dashboard', async ()
   const entity=await saveProfile(call,user,'PT Contoh','user@example.test');
   expect((await call('/api/applications','POST',{entity_id:entity,proposal_received_at:'2026-10-02'},user)).status).toBe(403);
   const id=(await call('/api/applications','POST',{entity_id:entity,proposal_received_at:'2026-10-02'},admin)).result!.id;
+  expect(await progressCount('draft')).toBe(1);
   expect((await call('/api/applications/'+id+'/submit','POST',undefined,user)).status).toBe(403);
   expect((await call('/api/applications/'+id+'/submit','POST',undefined,admin)).status).toBe(400);
   const fakeImage=new File([new Uint8Array([255,216,255,...Array(20).fill(0)])],'bukti.jpg',{type:'image/jpeg'});
@@ -102,10 +104,12 @@ test('alur lengkap: admin, akses, revisi, bukti, realisasi, dashboard', async ()
   expect((await call('/api/applications/'+id+'/attachments','POST',form,user,{'x-attachment-purpose':'proposal'})).status).toBe(403);
   expect((await call('/api/applications/'+id+'/attachments','POST',form,admin,{'x-attachment-purpose':'proposal'})).status).toBe(201);
   expect((await call('/api/applications/'+id+'/submit','POST',undefined,admin)).status).toBe(200);
+  expect(await progressCount('submitted')).toBe(1);
   expect((await call('/api/applications/'+id+'/submit','POST',undefined,admin)).status).toBe(409);
   expect((await call('/api/applications/'+id+'/decision','POST',{decision:'rejected',reason:'tidak'},user)).status).toBe(403);
   expect((await call('/api/applications/'+id+'/decision','POST',{decision:'revision_requested',reason:''},admin)).status).toBe(400);
   expect((await call('/api/applications/'+id+'/decision','POST',{decision:'revision_requested',reason:'Perbaiki dokumen'},admin)).status).toBe(200);
+  expect(await progressCount('revision_requested')).toBe(1);
   expect((await call('/api/applications/'+id+'/resubmit','POST',undefined,user)).status).toBe(403);
   expect((await call('/api/applications/'+id+'/resubmit','POST',undefined,admin)).status).toBe(400);
   const revision=new FormData();revision.append('file',fakeImage);
@@ -114,6 +118,7 @@ test('alur lengkap: admin, akses, revisi, bukti, realisasi, dashboard', async ()
   expect((await call('/api/applications/'+id+'/decision','POST',{decision:'approved',reason:''},admin)).status).toBe(409);
   expect((await call('/api/applications/'+id+'/follow-ups','POST',{occurred_at:'2026-10-02',note:'Dihubungi',due_on:'2026-10-01'},admin)).status).toBe(400);
   expect((await call('/api/applications/'+id+'/follow-ups','POST',{occurred_at:'2026-10-02',note:'Dihubungi',due_on:'2026-10-02'},admin)).status).toBe(201);
+  expect(await progressCount('follow_up_1')).toBe(1);
   const firstFollowProof=(await call('/api/applications/'+id+'/attachments','POST',proof, admin, {'x-attachment-purpose':'follow_up_1'})).result!.id;
   expect((await call('/api/applications/'+id+'/attachments/'+firstFollowProof,'DELETE',undefined,user)).status).toBe(403);
   expect((await call('/api/applications/'+id+'/attachments/'+firstFollowProof,'DELETE',undefined,admin)).status).toBe(200);
@@ -123,12 +128,14 @@ test('alur lengkap: admin, akses, revisi, bukti, realisasi, dashboard', async ()
   expect((await call('/api/applications/'+id+'/follow-ups/1/review','POST',{decision:'approved'},admin)).status).toBe(200);
   expect((await call('/api/applications/'+id+'/attachments/'+savedFollowProof,'DELETE',undefined,admin)).status).toBe(409);
   expect((await call('/api/applications/'+id+'/decision','POST',{decision:'approved',reason:''},admin)).status).toBe(200);
+  expect(await progressCount('approved')).toBe(1);
   expect((await call('/api/applications/'+id+'/realizations','POST',{amount_idr:1000000,occurred_at:'2026-10-02'},admin)).status).toBe(400);
   const realizationProof=(await call('/api/applications/'+id+'/attachments','POST',proof,admin,{'x-attachment-purpose':'realisasi'})).result!.id;
   expect((await call('/api/applications/'+id+'/attachments/'+realizationProof,'DELETE',undefined,user)).status).toBe(403);
   expect((await call('/api/applications/'+id+'/attachments/'+realizationProof,'DELETE',undefined,admin)).status).toBe(200);
   const savedRealizationProof=(await call('/api/applications/'+id+'/attachments','POST',proof,admin,{'x-attachment-purpose':'realisasi'})).result!.id;
   expect((await call('/api/applications/'+id+'/realizations','POST',{amount_idr:1000000,occurred_at:'2026-10-02'},admin)).status).toBe(201);
+  expect(await progressCount('realized')).toBe(1);
   expect((await call('/api/applications/'+id,'PATCH',{proposal_received_at:'2026-10-05'},admin)).status).toBe(200);
   expect((await call('/api/applications/'+id,'GET',undefined,admin)).result!.proposal_received_at).toBe('2026-10-05');
   expect((await call('/api/applications/'+id+'/attachments/'+savedRealizationProof,'DELETE',undefined,admin)).status).toBe(409);
@@ -144,9 +151,16 @@ test('alur lengkap: admin, akses, revisi, bukti, realisasi, dashboard', async ()
   expect(dashboard.proposals).toBe(1);
   expect(dashboard.donors).toBe(1);
   expect(dashboard.followUps[0].count).toBe(1);
+  expect(dashboard.progress.reduce((total:number,item:{count:number})=>total+item.count,0)).toBe(dashboard.proposals);
+  expect(dashboard.progress.find((item:{key:string})=>item.key==='follow_up_1').count).toBe(0);
   expect(dashboard.lists.donors[0].name).toBe('PT Contoh');
   expect(dashboard.lists.proposals[0].name).toBe('PT Contoh');
   expect(dashboard.lists.followUps[0].stage).toBe(1);
+  expect((await call('/api/applications','POST',{entity_id:entity,proposal_received_at:'2026-10-06'},admin)).status).toBe(201);
+  const latest=(await call('/api/dashboard','GET',undefined,admin)).result!;
+  expect(latest.proposals).toBe(1);
+  expect(latest.progress.find((item:{key:string})=>item.key==='draft').count).toBe(1);
+  expect(latest.progress.find((item:{key:string})=>item.key==='realized').count).toBe(0);
   expect(sqlite.query('SELECT COUNT(*) AS n FROM decisions').get() as {n:number}).toEqual({n:2});
   expect((await call('/api/applications/'+id,'DELETE',undefined,admin)).status).toBe(200);
   expect((await call('/api/applications/'+id,'GET',undefined,admin)).status).toBe(404);

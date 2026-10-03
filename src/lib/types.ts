@@ -4,11 +4,13 @@ export type DashboardData = {
   pending: number;
   donors: number;
   followUps: Array<{ stage: number; count: number }>;
+  progress: Array<{ key: string; label: string; count: number }>;
   lists: {
     donors: Array<{ id: string; name: string; amount_idr: number }>;
     proposals: Array<{ id: string; name: string }>;
     pending: Array<{ id: string; name: string }>;
     followUps: Array<{ stage: number; id: string; name: string }>;
+    progress: Record<string, Array<{ id: string; name: string }>>;
   };
 };
 
@@ -24,7 +26,7 @@ export type User = {
   organization_name?: string;
 };
 
-export type Entity = { id: string; name: string; type?: string; target_year?: number | null };
+export type Entity = { id: string; name: string; type?: string; address?: string | null; pic_phone?: string | null; target_year?: number | null };
 
 export type Proposal = {
   id: string;
@@ -49,6 +51,7 @@ export type ProposalInput = {
 
 export type Application = {
   id: string;
+  entity_id: string;
   created_at?: string;
   entity_name: string;
   owner_name?: string;

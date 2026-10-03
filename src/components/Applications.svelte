@@ -32,6 +32,12 @@
   export let deleteApplication: (id: string) => Promise<void>;
   export let action: (path: string, data?: unknown, method?: string) => Promise<void>;
   let createDialog: HTMLDialogElement;
+  let entityDialog: HTMLDialogElement;
+  let detailEntity: Entity | null = null;
+  function showEntity(id: string) {
+    detailEntity = entities.find((entity) => entity.id === id) || null;
+    if (detailEntity) entityDialog.showModal();
+  }
   let createStep = 1;
   function showCreate() {
     createStep = 1;
@@ -152,16 +158,16 @@
   });
 </script>
 
-{#if selected}<div class="flex items-center justify-between gap-3">
-    <button class="btn-secondary btn" onclick={close}>← Kembali ke daftar</button>
-    {#if isAdmin}<button type="button" class="hidden md:inline-flex btn btn-danger tap" disabled={busy} onclick={() => deleteApplication(selected.id)}>Hapus pengajuan</button>{/if}
+{#if selected}<div class="flex w-full min-w-0 items-center justify-between gap-2 px-4 sm:gap-3 md:px-0">
+    <button class="btn-secondary btn tap" onclick={close}>← <span class="sm:hidden">Kembali</span><span class="hidden sm:inline">Kembali ke daftar</span></button>
+    {#if isAdmin}<button type="button" class="btn btn-danger tap" disabled={busy} onclick={() => deleteApplication(selected.id)}><span class="sm:hidden">Hapus</span><span class="hidden sm:inline">Hapus pengajuan</span></button>{/if}
   </div>
-  <div class="space-y-5">
+  <div class="w-full min-w-0 max-w-full space-y-5 break-words">
   <section class="card">
     <p class="text-xs uppercase tracking-[.16em] font-bold text-brand-700 mb-1">Timeline</p>
     <h3 class="font-bold text-lg mb-5">Progres pengajuan</h3>
     <div class="min-w-0 pb-2">
-    <ol class="grid grid-cols-7" aria-label="Progres pengajuan">
+    <ol class="grid gap-3 sm:grid-cols-7 sm:gap-0" aria-label="Progres pengajuan">
       {#each ["draft", "submitted", "follow_up_1", "follow_up_2", "follow_up_3", "decision", "realization"] as stage, index}
         {@const event = stage === "submitted" ? selected.events?.find((item) => item.kind === "submitted") : stage === "decision" ? selected.events?.filter((item) => ["approved", "rejected", "revision_requested"].includes(item.kind)).slice(-1)[0] : null}
         {@const follow = stage.startsWith("follow_up_") ? selected.followUps?.find((item) => item.stage === Number(stage.slice(-1))) : null}
@@ -172,10 +178,10 @@
         {@const progressColor = selected.status === "rejected" ? "red" : selected.status === "approved" ? "green" : "brand"}
         {@const badge = stage === "draft" ? "Selesai" : stage === "submitted" ? event ? "Terkirim" : "Menunggu" : follow ? follow.status === "approved" ? "Diterima" : follow.status === "rejected" ? "Ditolak" : "Menunggu" : skipped ? "Dilewati" : stage === "decision" ? event ? event.kind === "approved" ? "Disetujui" : event.kind === "rejected" ? "Ditolak" : "Perlu revisi" : "Menunggu" : stage === "realization" && selected.realizations?.length ? "Selesai" : "Menunggu"}
         {@const badgeColor = ["Selesai", "Terkirim", "Diterima", "Disetujui"].includes(badge) ? "bg-green-50 text-status-success" : ["Ditolak", "Perlu revisi"].includes(badge) ? "bg-red-50 text-status-error" : badge === "Dilewati" ? "bg-slate-100 text-slate-600" : "bg-brand-50 text-brand-700"}
-        <li class="relative min-w-0 pr-1 sm:pr-3">
-          {#if index < 6}<span class="absolute left-7 right-0 top-[.85rem] h-0.5 sm:left-8 sm:top-[.95rem] {nextStageReached ? progressColor === 'red' ? 'bg-status-error' : progressColor === 'green' ? 'bg-status-success' : 'bg-brand-600' : 'bg-slate-200'}" aria-hidden="true"></span>{/if}
-          <span class="relative z-10 grid size-7 sm:size-8 place-items-center rounded-full border-2 text-xs sm:text-base font-bold {reached ? progressColor === 'red' ? 'border-status-error bg-status-error text-white' : progressColor === 'green' ? 'border-status-success bg-status-success text-white' : 'border-brand-700 bg-brand-700 text-white' : 'border-slate-300 bg-white text-slate-400'}" aria-hidden="true">{skipped ? "–" : reached ? "✓" : index + 1}</span>
-          <div class="pt-3 min-w-0 break-words"><p class="font-semibold text-[10px] leading-tight sm:text-sm {reached ? 'text-brand-950' : 'text-slate-400'}">{stage === "draft" ? "Draf dibuat" : stage === "submitted" ? "Pengajuan dikirim" : stage.startsWith("follow_up_") ? `Follow up ${stage.slice(-1)}` : stage === "decision" ? "Keputusan" : "Realisasi"}</p><span class="mt-1 inline-block rounded-md px-1.5 py-0.5 text-[9px] font-semibold sm:text-[11px] {badgeColor}">{badge}</span>
+        <li class="relative flex min-w-0 items-start gap-3 sm:block sm:pr-3">
+          {#if index < 6}<span class="absolute left-3 top-7 bottom-[-.75rem] w-0.5 sm:left-8 sm:right-0 sm:top-[.95rem] sm:bottom-auto sm:h-0.5 sm:w-auto {nextStageReached ? progressColor === 'red' ? 'bg-status-error' : progressColor === 'green' ? 'bg-status-success' : 'bg-brand-600' : 'bg-slate-200'}" aria-hidden="true"></span>{/if}
+          <span class="relative z-10 grid size-7 shrink-0 sm:size-8 place-items-center rounded-full border-2 text-xs sm:text-base font-bold {reached ? progressColor === 'red' ? 'border-status-error bg-status-error text-white' : progressColor === 'green' ? 'border-status-success bg-status-success text-white' : 'border-brand-700 bg-brand-700 text-white' : 'border-slate-300 bg-white text-slate-400'}" aria-hidden="true">{skipped ? "–" : reached ? "✓" : index + 1}</span>
+          <div class="min-w-0 break-words sm:pt-3"><p class="font-semibold text-sm leading-tight {reached ? 'text-brand-950' : 'text-slate-400'}">{stage === "draft" ? "Draf dibuat" : stage === "submitted" ? "Pengajuan dikirim" : stage.startsWith("follow_up_") ? `Follow up ${stage.slice(-1)}` : stage === "decision" ? "Keputusan" : "Realisasi"}</p><span class="mt-1 inline-block rounded-md px-1.5 py-0.5 text-[11px] font-semibold {badgeColor}">{badge}</span>
             <div class="hidden sm:block">{#if stage === "draft"}<p class="text-xs muted">{selected.created_at ? dateTime(selected.created_at) : "Dibuat"}</p>
             {:else if event}<p class="text-sm muted">{event.kind === "approved" ? "Disetujui" : event.kind === "rejected" ? "Ditolak" : event.kind === "revision_requested" ? "Perlu revisi" : event.note}</p><time class="text-xs muted">{dateTime(event.created_at)}</time>
             {:else if follow}<p class="text-xs muted">{dateOnly(follow.occurred_at)}{#if follow.due_on && follow.due_on !== follow.occurred_at} s.d. {dateOnly(follow.due_on)}{/if}</p><p class="text-xs muted">{follow.note}</p>{#if follow.review_note}<p class="text-xs muted">Catatan admin: {follow.review_note}</p>{/if}
@@ -190,12 +196,12 @@
   <section class="card !p-0 overflow-hidden">
     <div class="bg-gradient-to-br from-brand-50 via-brand-100 to-brand-200 text-brand-950 p-6 sm:p-8">
       <div class="flex flex-wrap items-start justify-between gap-3">
-        <div><p class="text-xs uppercase tracking-[.18em] font-bold text-brand-800">Detail pengajuan</p><h2 class="font-bold text-2xl sm:text-3xl mt-2">{selected.proposal_name || "Proposal lama"}</h2><p class="text-brand-800 mt-2">{selected.entity_name}{#if selected.owner_name} · Pengaju: {selected.owner_name}{/if}</p></div>
+        <div class="min-w-0 break-words"><p class="text-xs uppercase tracking-[.18em] font-bold text-brand-800">Detail pengajuan</p><h2 class="font-bold text-2xl sm:text-3xl mt-2">{selected.proposal_name || "Proposal lama"}</h2><div class="mt-2 text-brand-800"><p>Nama entitas: {#if entities.some((entity) => entity.id === selected.entity_id)}<button type="button" class="underline underline-offset-2" onclick={() => showEntity(selected.entity_id)}>{selected.entity_name}</button>{:else}{selected.entity_name}{/if}</p><p>Pengaju Proposal: {selected.owner_name || "—"}</p></div></div>
         <span class="rounded-full px-3 py-1 text-sm font-semibold bg-white/90 text-brand-950">{currentStatus(selected)}</span>
       </div>
     </div>
     <div class="p-5 sm:p-6 space-y-5">
-    <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm"><div class="rounded-xl bg-brand-50 p-4"><p class="muted">Revisi</p><p class="font-bold text-lg">{selected.revision_no}</p></div><div class="rounded-xl bg-brand-50 p-4"><p class="muted">Tanggal masuk</p><p class="font-semibold">{selected.proposal_received_at ? receivedAt(selected.proposal_received_at) : "Belum diisi"}</p></div><div class="rounded-xl bg-brand-50 p-4"><p class="muted">Realisasi</p><p class="font-semibold">{selected.realizations?.length ? money(selected.realizations.reduce((total, item) => total + item.amount_idr, 0)) : "Belum ada"}</p></div></div>
+    <div class="grid min-w-0 grid-cols-1 sm:grid-cols-3 gap-3 text-sm"><div class="min-w-0 rounded-xl bg-brand-50 p-4"><p class="muted">Revisi</p><p class="font-bold text-lg">{selected.revision_no}</p></div><div class="min-w-0 rounded-xl bg-brand-50 p-4"><p class="muted">Tanggal masuk</p><p class="font-semibold break-words">{selected.proposal_received_at ? receivedAt(selected.proposal_received_at) : "Belum diisi"}</p></div><div class="min-w-0 rounded-xl bg-brand-50 p-4"><p class="muted">Realisasi</p><p class="font-semibold break-words">{selected.realizations?.length ? money(selected.realizations.reduce((total, item) => total + item.amount_idr, 0)) : "Belum ada"}</p></div></div>
     {#if isAdmin && selected.status === "draft"}<div class="border-t border-brand-100 pt-4 flex flex-wrap items-end gap-3">
       <label class="field">Revisi tanggal penerimaan<input type="date" lang="id-ID" bind:value={receivedDate} /></label>
       <button type="button" class="btn btn-secondary tap" disabled={busy || receivedDate === selected.proposal_received_at?.slice(0, 10)} onclick={() => action("", { proposal_received_at: receivedDate }, "PATCH")}>Simpan tanggal</button>
@@ -214,7 +220,6 @@
         disabled={busy}
         onclick={() => action("/resubmit")}>Kirim revisi</button
       >{/if}
-      <button type="button" class="btn btn-danger tap ml-auto md:hidden" disabled={busy} onclick={() => deleteApplication(selected.id)}>Hapus pengajuan</button>
     </div>{/if}
     </div>
   </section>
@@ -239,7 +244,7 @@
     {#if (selected.attachments || []).some((attachment) => attachment.purpose === "realisasi")}<div class="border-t border-brand-100 pt-4" aria-label="Foto realisasi tersimpan">
       <h4 class="mb-3 text-sm font-bold text-brand-950">Bukti foto realisasi</h4>
       <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{#each (selected.attachments || []).filter((attachment) => attachment.purpose === "realisasi") as proof, index}<div class="overflow-hidden rounded-xl border border-brand-200 bg-brand-50">
-        <button type="button" class="block w-full text-left" onclick={() => preview(proof.id, `Bukti realisasi, foto ${index + 1}`)} aria-label={`Lihat foto ${index + 1} realisasi`}><img src={`/api/attachments/${proof.id}`} alt="" loading="lazy" class="h-32 w-full object-cover" /><span class="block px-3 py-2 text-sm font-semibold text-brand-700">Foto {index + 1} · Lihat</span></button>
+        <button type="button" class="block w-full text-left" onclick={() => preview(proof.id, `Bukti realisasi, foto ${index + 1}`)} aria-label={`Lihat foto ${index + 1} realisasi`}><img src={`/api/attachments/${proof.id}`} alt="" loading="lazy" class="h-32 w-full object-contain" /><span class="block px-3 py-2 text-sm font-semibold text-brand-700">Foto {index + 1} · Lihat</span></button>
         {#if isAdmin && !selected.realizations?.length && (!selected.realizationRequest || selected.realizationRequest.status === "rejected")}<button type="button" class="table-action table-action-danger tap px-3 pb-2" disabled={busy} onclick={() => deleteAttachment(proof.id)} aria-label={`Hapus foto ${index + 1} realisasi`}>Hapus</button>{/if}
       </div>{/each}</div>
     </div>{/if}
@@ -370,7 +375,7 @@
         <tbody>
           {#each visibleApplications as proposal}
             <tr>
-              <td class="font-semibold">{proposal.entity_name}</td>
+              <td class="font-semibold"><button type="button" class="table-action tap text-left" onclick={() => showEntity(proposal.entity_id)} aria-label={`Lihat detail entitas ${proposal.entity_name}`}>{proposal.entity_name}</button></td>
               <td>{proposal.proposal_name || "Proposal lama"}</td>
               <td>{proposal.owner_name || "—"}</td>
               <td><span class="inline-flex max-w-52 rounded-full border px-3 py-1 text-xs font-semibold leading-snug {statusBadgeClass(proposal)}">{statusBadgeText(proposal)}</span></td>
@@ -422,3 +427,17 @@
     </form>
   </dialog>{/if}
 {/if}
+<dialog bind:this={entityDialog} class="form-dialog" aria-labelledby="entity-detail-title">
+  {#if detailEntity}
+    <div class="flex items-start justify-between gap-3 mb-5">
+      <h2 id="entity-detail-title" class="font-bold text-xl break-words">{detailEntity.name}</h2>
+      <button type="button" class="btn btn-secondary tap" onclick={() => entityDialog.close()}>Tutup</button>
+    </div>
+    <dl class="space-y-3 text-sm">
+      <div><dt class="muted">Jenis</dt><dd class="font-semibold capitalize">{detailEntity.type || "—"}</dd></div>
+      <div><dt class="muted">Alamat</dt><dd class="font-semibold break-words">{detailEntity.address || "—"}</dd></div>
+      <div><dt class="muted">No. PIC</dt><dd class="font-semibold break-words">{detailEntity.pic_phone || "—"}</dd></div>
+      <div><dt class="muted">Tahun target</dt><dd class="font-semibold">{detailEntity.target_year || "—"}</dd></div>
+    </dl>
+  {/if}
+</dialog>

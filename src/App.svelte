@@ -381,7 +381,7 @@
 {:else if !me}
   <Login bind:email bind:password {busy} {login} />
 {:else}
-  <div class="w-full min-w-0 min-h-screen overflow-x-clip pb-20 md:pb-0 md:flex">
+  <div class="app-shell w-full min-w-0 min-h-screen overflow-x-clip md:pb-0 md:flex">
     <aside
       class="hidden md:flex md:w-60 md:h-dvh md:sticky md:top-0 md:shrink-0 md:overflow-y-auto md:flex-col bg-brand-950 text-white p-5 gap-2 border-r border-brand-800"
     >
@@ -416,7 +416,7 @@
           <button type="button" class="tap rounded-lg border border-brand-200 bg-white px-3 text-sm font-semibold text-brand-700 hover:bg-brand-50 md:hidden" onclick={logout}>Keluar</button>
         </div>
       </header>
-      <main class="min-w-0 w-full max-w-6xl p-4 md:p-8 mx-auto space-y-5">
+      <main class="min-w-0 w-full max-w-6xl mx-auto space-y-5 {selected ? 'px-0 py-4 md:p-8' : 'p-4 md:p-8'}">
         {#if !online}<p class="card error" role="status">
             Offline. Data dan pengajuan memerlukan koneksi.
           </p>{/if}
@@ -448,7 +448,7 @@
       </main>
     </div>
     <nav
-      class="fixed md:hidden bottom-0 inset-x-0 bg-white border-t border-brand-100 grid {me.role === 'admin' ? 'grid-cols-5' : 'grid-cols-3'} z-20"
+      class="mobile-nav fixed md:hidden bottom-0 inset-x-0 bg-white border-t border-brand-100 grid {me.role === 'admin' ? 'grid-cols-5' : 'grid-cols-3'} z-20"
     >
       {#each me.role === "admin" ? adminTabs : userTabs as item}<button
           class="tap relative min-w-0 text-xs py-2 flex flex-col items-center justify-center gap-1 {tab === item
@@ -456,7 +456,7 @@
             : 'text-slate-600 hover:bg-brand-50'}"
           aria-current={tab === item ? "page" : undefined}
           onclick={() => selectTab(item)}
-          >{#if tab === item}<span class="absolute inset-x-3 top-0 h-1 rounded-b-full bg-accent" aria-hidden="true"></span>{/if}<NavIcon name={item} /><span>{navigation[item]}</span></button
+          >{#if tab === item}<span class="absolute inset-x-3 top-0 h-1 rounded-b-full bg-accent" aria-hidden="true"></span>{/if}<NavIcon name={item} /><span class="max-w-full truncate px-0.5">{navigation[item]}</span></button
         >{/each}
     </nav>
   </div>
