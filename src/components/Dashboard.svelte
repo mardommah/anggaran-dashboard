@@ -1,8 +1,11 @@
 <script lang="ts">
   import { money } from "../lib/format";
-  import type { DashboardData } from "../lib/types";
+  import type { DashboardData, Proposal } from "../lib/types";
 
   export let dashboard: DashboardData;
+  export let proposals: Proposal[];
+  export let proposalId: string;
+  export let onProposalChange: (proposalId: string) => Promise<void>;
 
   const percent = (count: number, total: number) =>
     total ? Math.round((count / total) * 100) : 0;
@@ -12,9 +15,9 @@
   $: largestDonation = Math.max(0, ...topDonors.map((item) => item.amount_idr));
   $: stages = dashboard.progress;
   $: groups = [
-    { title: "Penyumbang", description: "Entitas dengan realisasi", items: dashboard.lists.donors, count: dashboard.donors },
-    { title: "Proposal masuk", description: "Entitas yang sudah mengajukan", items: dashboard.lists.proposals, count: dashboard.proposals },
-    { title: "Belum masuk", description: "Entitas tanpa pengajuan", items: dashboard.lists.pending, count: dashboard.pending },
+    { title: "Penyumbang", description: "Instansi dengan realisasi", items: dashboard.lists.donors, count: dashboard.donors },
+    { title: "Proposal masuk", description: "Instansi yang sudah mengajukan", items: dashboard.lists.proposals, count: dashboard.proposals },
+    { title: "Belum masuk", description: "Instansi tanpa pengajuan", items: dashboard.lists.pending, count: dashboard.pending },
     ...dashboard.progress.filter((stage) => stage.count > 0).map((stage) => ({
       title: stage.label,
       description: "Posisi tiap pengajuan",
@@ -25,6 +28,10 @@
 </script>
 
 <div class="space-y-6">
+  <div class="card flex flex-wrap items-center justify-between gap-3 !p-4">
+    <div><h2 class="font-bold text-brand-950">Filter dashboard</h2><p class="text-xs muted">Seluruh angka dan grafik mengikuti proposal pilihan.</p></div>
+    <label class="field w-full sm:w-72"><span class="text-sm font-semibold">Nama proposal</span><select value={proposalId} onchange={(event) => onProposalChange(event.currentTarget.value)}><option value="">Semua proposal</option>{#each proposals as proposal}<option value={proposal.id}>{proposal.name}</option>{/each}</select></label>
+  </div>
   <section class="relative overflow-hidden rounded-2xl bg-brand-950 px-6 py-7 text-white sm:px-8 sm:py-9">
     <div class="absolute -right-16 -top-24 size-72 rounded-full border-[42px] border-white/5" aria-hidden="true"></div>
     <div class="absolute bottom-0 right-0 h-1 w-36 bg-accent" aria-hidden="true"></div>
@@ -34,7 +41,7 @@
       <p class="mt-3 text-sm leading-6 text-brand-200">Lihat capaian anggaran, pengajuan masuk, dan tindak lanjut dalam satu tampilan.</p>
       <div class="mt-7 flex flex-wrap items-end gap-x-8 gap-y-4 border-t border-white/15 pt-5">
         <div><p class="text-xs font-semibold uppercase tracking-widest text-brand-200">Total realisasi</p><p class="mt-1 text-2xl font-bold tabular-nums sm:text-3xl">{money(dashboard.total_idr)}</p></div>
-        <div class="sm:border-l sm:border-white/20 sm:pl-8"><p class="text-xs font-semibold uppercase tracking-widest text-brand-200">Entitas pengaju</p><p class="mt-1 text-2xl font-bold tabular-nums sm:text-3xl">{dashboard.proposals}</p></div>
+        <div class="sm:border-l sm:border-white/20 sm:pl-8"><p class="text-xs font-semibold uppercase tracking-widest text-brand-200">Instansi pengaju</p><p class="mt-1 text-2xl font-bold tabular-nums sm:text-3xl">{dashboard.proposals}</p></div>
       </div>
     </div>
   </section>
@@ -42,9 +49,9 @@
   <section aria-label="Metrik utama" class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
     {#each [
       { label: "Total realisasi", value: money(dashboard.total_idr), detail: "Anggaran terealisasi", mark: "Rp" },
-      { label: "Proposal masuk", value: dashboard.proposals, detail: "Entitas sudah mengajukan", mark: "" },
-      { label: "Belum masuk", value: dashboard.pending, detail: "Entitas belum mengajukan", mark: "" },
-      { label: "Penyumbang", value: dashboard.donors, detail: "Entitas dengan realisasi", mark: "" },
+      { label: "Proposal masuk", value: dashboard.proposals, detail: "Instansi sudah mengajukan", mark: "" },
+      { label: "Belum masuk", value: dashboard.pending, detail: "Instansi belum mengajukan", mark: "" },
+      { label: "Penyumbang", value: dashboard.donors, detail: "Instansi dengan realisasi", mark: "" },
     ] as item}
       <article class="card min-h-36 flex flex-col justify-between !p-5">
         <div class="flex items-start justify-between gap-3"><p class="text-sm font-semibold text-brand-700">{item.label}</p>{#if item.mark}<span class="grid size-9 shrink-0 place-items-center rounded-lg bg-brand-50 text-xs font-bold text-brand-700">{item.mark}</span>{/if}</div>
@@ -56,11 +63,11 @@
   <section aria-label="Visualisasi capaian" class="grid gap-4 xl:grid-cols-2">
     <div class="grid gap-4 xl:grid-rows-[auto_1fr]">
     <article class="card !p-5 sm:!p-6">
-      <p class="text-xs font-bold uppercase tracking-widest text-brand-700">Partisipasi entitas</p>
+      <p class="text-xs font-bold uppercase tracking-widest text-brand-700">Partisipasi instansi</p>
       <h2 class="mt-1 text-lg font-bold text-brand-950">Pengajuan proposal</h2>
-      <p class="mt-1 text-sm muted">{entityTotal} entitas terdaftar</p>
+      <p class="mt-1 text-sm muted">{entityTotal} instansi terdaftar</p>
       <div class="mt-7 flex flex-col items-center gap-7 sm:flex-row sm:justify-around">
-        <div class="grid size-44 shrink-0 place-items-center rounded-full" style={`background:conic-gradient(#243b53 ${participation}%, #e7edf4 ${participation}% 100%)`} role="img" aria-label={`${dashboard.proposals} dari ${entityTotal} entitas sudah mengajukan proposal, ${participation}%`}>
+        <div class="grid size-44 shrink-0 place-items-center rounded-full" style={`background:conic-gradient(#243b53 ${participation}%, #e7edf4 ${participation}% 100%)`} role="img" aria-label={`${dashboard.proposals} dari ${entityTotal} instansi sudah mengajukan proposal, ${participation}%`}>
           <div class="grid size-32 place-content-center rounded-full bg-white text-center">
             <strong class="text-3xl tabular-nums text-brand-950">{entityTotal ? `${participation}%` : "—"}</strong>
             <span class="text-xs muted">sudah mengajukan</span>

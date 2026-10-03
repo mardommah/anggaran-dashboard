@@ -81,6 +81,29 @@ test('admin merevisi tanggal penerimaan dan menghapus pengajuan beserta bukti', 
   expect(sqlite.query('SELECT COUNT(*) AS count FROM attachments WHERE application_id=?').get(id)).toEqual({count:0});
 });
 
+test('admin mengedit entitas dan hanya menghapus entitas tanpa relasi', async () => {
+  const {call}=harness();
+  await call('/api/setup','POST',{email:'admin@example.test',name:'Admin',password:'Abcdef1!'},'',{'x-setup-key':'setup-test'});
+  const admin=(await call('/api/login','POST',{email:'admin@example.test',password:'Abcdef1!'})).cookie;
+  await call('/api/users','POST',{name:'User',email:'user@example.test',password:'Abcdef1!'},admin);
+  const user=(await call('/api/login','POST',{email:'user@example.test',password:'Abcdef1!'})).cookie;
+  const id=(await call('/api/entities','POST',{name:'PT Awal'},admin)).result!.id;
+  const path='/api/entities/'+id;
+  const data={name:'PT Baru',type:'instansi',address:'Makassar',pic_phone:'08123',target_year:2027};
+  expect((await call(path,'PATCH',data,user)).status).toBe(403);
+  expect((await call(path,'DELETE',undefined,user)).status).toBe(403);
+  expect((await call(path,'PATCH',{...data,target_year:2019},admin)).status).toBe(400);
+  expect((await call(path,'PATCH',data,admin)).status).toBe(200);
+  expect((await call('/api/entities','GET',undefined,admin)).result!.find((entity:{id:string})=>entity.id===id)).toMatchObject(data);
+  expect((await call(path,'DELETE',undefined,admin)).status).toBe(200);
+  expect((await call(path,'DELETE',undefined,admin)).status).toBe(404);
+  const profileEntity=await saveProfile(call,user,'Profil Tetap','user@example.test');
+  expect((await call('/api/entities/'+profileEntity,'DELETE',undefined,admin)).status).toBe(409);
+  const linked=(await call('/api/entities','POST',{name:'Dengan Pengajuan'},admin)).result!.id;
+  expect((await call('/api/applications','POST',{entity_id:linked},admin)).status).toBe(201);
+  expect((await call('/api/entities/'+linked,'DELETE',undefined,admin)).status).toBe(409);
+});
+
 test('alur lengkap: admin, akses, revisi, bukti, realisasi, dashboard', async () => {
   const {call,sqlite}=harness();
   expect((await call('/api/me')).status).toBe(401);
@@ -259,8 +282,13 @@ test('katalog proposal aktif dapat dipilih, tutup menolak pengajuan baru', async
   expect((await call('/api/applications','GET',undefined,user)).result![0].proposal_name).toBe('Program A');
   expect((await call('/api/proposals/'+proposalId,'PATCH',{name:'Program A',description:'Tutup',status:'closed'},user)).status).toBe(403);
   expect((await call('/api/proposals/'+proposalId,'PATCH',{name:'Program A',description:'Tutup',status:'closed'},admin)).status).toBe(200);
+  expect((await call('/api/proposals','GET',undefined,admin)).result!.find((item:{id:string})=>item.id===proposalId).effective_status).toBe('closed');
   expect((await call('/api/applications','POST',{entity_id:entity,proposal_id:proposalId},admin)).status).toBe(400);
   expect((await call('/api/applications/'+application.result!.id,'GET',undefined,user)).status).toBe(200);
+  expect((await call('/api/proposals/'+proposalId,'PATCH',{name:'Program A',description:'Buka lagi',status:'active'},admin)).status).toBe(200);
+  expect((await call('/api/proposals','GET',undefined,admin)).result!.find((item:{id:string})=>item.id===proposalId).effective_status).toBe('active');
+  expect((await call('/api/proposals/'+proposalId,'DELETE',undefined,user)).status).toBe(403);
+  expect((await call('/api/proposals/'+proposalId,'DELETE',undefined,admin)).status).toBe(409);
 });
 
 test('satu pengajuan terbuka per entitas dan proposal', async () => {
@@ -392,6 +420,9 @@ test('gambar proposal opsional, hanya admin dapat unggah', async () => {
   expect(records.size).toBe(1);
   expect((await call(path,'POST',form,admin)).status).toBe(200);
   expect(records.size).toBe(1);
+  expect((await call('/api/proposals/'+id,'DELETE',undefined,admin)).status).toBe(200);
+  expect(records.size).toBe(0);
+  expect((await call('/api/proposals/'+id,'DELETE',undefined,admin)).status).toBe(404);
 });
 
 test('pengajuan: metadata, follow up, keputusan, realisasi uang, jasa, barang', async () => {
@@ -522,6 +553,29 @@ test('dashboard kosong, penolakan final, dan ganti kata sandi mencabut sesi', as
   expect((await call('/api/me','GET',undefined,admin)).status).toBe(401);
   expect((await call('/api/login','POST',{email:'admin@example.test',password:'Abcdef1!'})).status).toBe(401);
   expect((await call('/api/login','POST',{email:'admin@example.test',password:'Newpass1!'})).status).toBe(200);
+});
+
+test('dashboard memfilter seluruh metrik berdasarkan proposal', async () => {
+  const {call}=harness();
+  await call('/api/setup','POST',{email:'admin@example.test',name:'Admin',password:'Abcdef1!'},'',{'x-setup-key':'setup-test'});
+  const admin=(await call('/api/login','POST',{email:'admin@example.test',password:'Abcdef1!'})).cookie;
+  const first=(await call('/api/entities','POST',{name:'Entitas A'},admin)).result!.id;
+  const second=(await call('/api/entities','POST',{name:'Entitas B'},admin)).result!.id;
+  const proposalA=(await call('/api/proposals','POST',{name:'Program A',status:'active'},admin)).result!.id;
+  const proposalB=(await call('/api/proposals','POST',{name:'Program B',status:'active'},admin)).result!.id;
+  await call('/api/applications','POST',{entity_id:first,proposal_id:proposalA,proposal_received_at:'2026-10-02'},admin);
+  await call('/api/applications','POST',{entity_id:second,proposal_id:proposalB,proposal_received_at:'2026-10-02'},admin);
+  const all=(await call('/api/dashboard','GET',undefined,admin)).result!;
+  expect(all.applications).toBe(2);
+  expect(all.proposals).toBe(2);
+  const filtered=(await call(`/api/dashboard?proposal_id=${proposalA}`,'GET',undefined,admin)).result!;
+  expect(filtered.applications).toBe(1);
+  expect(filtered.proposals).toBe(1);
+  expect(filtered.pending).toBe(1);
+  expect(filtered.lists.proposals.map((item:{name:string})=>item.name)).toEqual(['Entitas A']);
+  expect(filtered.lists.pending.map((item:{name:string})=>item.name)).toEqual(['Entitas B']);
+  expect(filtered.progress.find((item:{key:string})=>item.key==='draft').count).toBe(1);
+  expect((await call('/api/dashboard?proposal_id=unknown','GET',undefined,admin)).status).toBe(404);
 });
 
 test('login dibatasi per IP dan jendela satu menit', async () => {

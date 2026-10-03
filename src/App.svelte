@@ -28,7 +28,7 @@
     dashboard: "Dashboard",
     proposals: "Proposal",
     applications: "Pengajuan",
-    entities: "Entitas",
+    entities: "Instansi",
     users: "Pengguna",
     profile: "Profil",
     status: "Status Pengajuan",
@@ -44,6 +44,7 @@
     selected: Application | null = null,
     dashboard: DashboardData | null = null,
     users: User[] = [];
+  let dashboardProposalId = "";
   let entityName = "",
     entityType = "perusahaan",
     entityAddress = "",
@@ -106,12 +107,20 @@
       api("/proposals"),
       api("/applications"),
     ]);
+    if (dashboardProposalId && !proposals.some((proposal) => proposal.id === dashboardProposalId)) dashboardProposalId = "";
     if (me?.role === "admin")
       [dashboard, users] = await Promise.all([
-        api("/dashboard"),
+        api("/dashboard" + (dashboardProposalId ? `?proposal_id=${encodeURIComponent(dashboardProposalId)}` : "")),
         api("/users"),
       ]);
     if (selected) selected = await api("/applications/" + selected.id);
+  }
+  async function filterDashboard(proposalId: string) {
+    await act(async () => {
+      const next = await api("/dashboard" + (proposalId ? `?proposal_id=${encodeURIComponent(proposalId)}` : ""));
+      dashboard = next;
+      dashboardProposalId = proposalId;
+    });
   }
   async function boot() {
     try {
@@ -170,11 +179,31 @@
       entityName = "";
       entityAddress = "";
       entityPhone = "";
-      message = "Entitas tersimpan";
+      message = "Instansi tersimpan";
       await refresh();
       created = true;
     });
     return created;
+  }
+  async function updateEntity(id: string, data: { name: string; type: string; address: string; pic_phone: string; target_year: number | null }) {
+    let saved = false;
+    await act(async () => {
+      await api(`/entities/${id}`, { method: "PATCH", body: body(data) });
+      await refresh();
+      message = "Instansi diperbarui";
+      saved = true;
+    });
+    return saved;
+  }
+  async function deleteEntity(id: string) {
+    let deleted = false;
+    await act(async () => {
+      await api(`/entities/${id}`, { method: "DELETE" });
+      await refresh();
+      message = "Instansi dihapus";
+      deleted = true;
+    });
+    return deleted;
   }
   async function createApplication() {
     await act(async () => {
@@ -313,6 +342,16 @@
     });
     return saved;
   }
+  async function deleteProposal(id: string) {
+    let deleted = false;
+    await act(async () => {
+      await api(`/proposals/${id}`, { method: "DELETE" });
+      await refresh();
+      message = "Proposal dihapus";
+      deleted = true;
+    });
+    return deleted;
+  }
   function chooseProposal(id: string) {
     if (me?.role === "user") {
       selectedProposalId = id;
@@ -421,17 +460,17 @@
             Offline. Data dan pengajuan memerlukan koneksi.
           </p>{/if}
         {#if tab === "dashboard" && me.role === "admin" && dashboard}<Dashboard
-            {dashboard}
+            {dashboard} {proposals} proposalId={dashboardProposalId} onProposalChange={filterDashboard}
           />{/if}
         {#if tab === "proposals"}<ProposalCatalog
             {proposals} {busy} {error} isAdmin={me.role === "admin"}
-            {createProposal} {updateProposal} {chooseProposal}
+            {createProposal} {updateProposal} {deleteProposal} {chooseProposal}
           />{/if}
         {#if tab === "profile" && me.role === "user"}<Profile user={me} {busy} save={saveProfile} />{/if}
         {#if tab === "account" && me.role === "admin"}<AdminAccount user={me} {busy} changePassword={changeAdminPassword} saveProfile={saveAdminProfile} changeEmail={changeAdminEmail} />{/if}
         {#if tab === "status" && me.role === "user" && !selected}<SubmissionStatus {applications} {proposals} {open} selectedProposalId={selectedProposalId} clearSelection={() => selectedProposalId = ""} />{/if}
         {#if tab === "entities" && me.role === "admin"}<Entities
-            {entities} {busy} {error} {createEntity}
+            {entities} {busy} {error} {createEntity} {updateEntity} {deleteEntity}
             bind:entityName bind:entityType bind:entityAddress bind:entityPhone bind:targetYear
           />{/if}
         {#if tab === "users" && me.role === "admin"}<Users

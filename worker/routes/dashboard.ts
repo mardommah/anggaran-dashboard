@@ -3,38 +3,48 @@ import { admin } from "../common";
 export function registerDashboard(app: WorkerApp) {
 app.get("/api/dashboard", async (c) => {
   if (!admin(c.get("user"))) return c.json({ error: "Terlarang" }, 403);
-  const totals = await c.env.DB.prepare(
+  const proposalId = c.req.query("proposal_id") || null;
+  if (proposalId && !await c.env.DB.prepare("SELECT id FROM proposals WHERE id=?").bind(proposalId).first())
+    return c.json({ error: "Proposal tidak ditemukan" }, 404);
+  const scoped = proposalId
+    ? "WITH scoped AS (SELECT rowid AS source_rowid,* FROM applications WHERE proposal_id=?) "
+    : "WITH scoped AS (SELECT rowid AS source_rowid,* FROM applications) ";
+  const query = (sql: string) => {
+    const statement = c.env.DB.prepare(scoped + sql);
+    return proposalId ? statement.bind(proposalId) : statement;
+  };
+  const totals = await query(
     `SELECT
-    (SELECT COALESCE(SUM(amount_idr),0) FROM realizations) AS total_idr,
-    (SELECT COUNT(DISTINCT entity_id) FROM applications WHERE proposal_received_at IS NOT NULL) AS proposals,
-    (SELECT COUNT(*) FROM applications) AS applications,
-    (SELECT COUNT(*) FROM entities WHERE id NOT IN (SELECT entity_id FROM applications WHERE proposal_received_at IS NOT NULL)) AS pending,
-    (SELECT COUNT(DISTINCT a.entity_id) FROM applications a JOIN realizations r ON r.application_id=a.id WHERE r.amount_idr>0) AS donors`,
+    (SELECT COALESCE(SUM(r.amount_idr),0) FROM realizations r JOIN scoped a ON a.id=r.application_id) AS total_idr,
+    (SELECT COUNT(DISTINCT entity_id) FROM scoped WHERE proposal_received_at IS NOT NULL) AS proposals,
+    (SELECT COUNT(*) FROM scoped) AS applications,
+    (SELECT COUNT(*) FROM entities e WHERE NOT EXISTS (SELECT 1 FROM scoped a WHERE a.entity_id=e.id AND a.proposal_received_at IS NOT NULL)) AS pending,
+    (SELECT COUNT(DISTINCT a.entity_id) FROM scoped a JOIN realizations r ON r.application_id=a.id WHERE r.amount_idr>0) AS donors`,
   ).first();
   const followUps = (
-    await c.env.DB.prepare(
-      "SELECT stage,COUNT(DISTINCT a.entity_id) AS count FROM follow_ups f JOIN applications a ON a.id=f.application_id GROUP BY stage",
+    await query(
+      "SELECT stage,COUNT(DISTINCT a.entity_id) AS count FROM follow_ups f JOIN scoped a ON a.id=f.application_id GROUP BY stage",
     ).all()
   ).results;
   const [donors, proposals, pending, followUpLists, applications] = await Promise.all([
-    c.env.DB.prepare(
-      "SELECT e.id,e.name,SUM(r.amount_idr) AS amount_idr FROM entities e JOIN applications a ON a.entity_id=e.id JOIN realizations r ON r.application_id=a.id GROUP BY e.id,e.name HAVING SUM(r.amount_idr)>0 ORDER BY amount_idr DESC",
+    query(
+      "SELECT e.id,e.name,SUM(r.amount_idr) AS amount_idr FROM entities e JOIN scoped a ON a.entity_id=e.id JOIN realizations r ON r.application_id=a.id GROUP BY e.id,e.name HAVING SUM(r.amount_idr)>0 ORDER BY amount_idr DESC",
     ).all(),
-    c.env.DB.prepare(
-      "SELECT DISTINCT e.id,e.name FROM entities e JOIN applications a ON a.entity_id=e.id WHERE a.proposal_received_at IS NOT NULL ORDER BY e.name",
+    query(
+      "SELECT DISTINCT e.id,e.name FROM entities e JOIN scoped a ON a.entity_id=e.id WHERE a.proposal_received_at IS NOT NULL ORDER BY e.name",
     ).all(),
-    c.env.DB.prepare(
-      "SELECT e.id,e.name FROM entities e WHERE e.id NOT IN (SELECT entity_id FROM applications WHERE proposal_received_at IS NOT NULL) ORDER BY e.name",
+    query(
+      "SELECT e.id,e.name FROM entities e WHERE NOT EXISTS (SELECT 1 FROM scoped a WHERE a.entity_id=e.id AND a.proposal_received_at IS NOT NULL) ORDER BY e.name",
     ).all(),
-    c.env.DB.prepare(
-      "SELECT DISTINCT f.stage,e.id,e.name FROM follow_ups f JOIN applications a ON a.id=f.application_id JOIN entities e ON e.id=a.entity_id ORDER BY f.stage,e.name",
+    query(
+      "SELECT DISTINCT f.stage,e.id,e.name FROM follow_ups f JOIN scoped a ON a.id=f.application_id JOIN entities e ON e.id=a.entity_id ORDER BY f.stage,e.name",
     ).all(),
-    c.env.DB.prepare(`SELECT a.id,e.name,p.name AS proposal_name,a.status,
+    query(`SELECT a.id,e.name,p.name AS proposal_name,a.status,
       (SELECT MAX(stage) FROM follow_ups WHERE application_id=a.id) AS follow_stage,
       EXISTS(SELECT 1 FROM realizations WHERE application_id=a.id) AS realized
-      FROM entities e JOIN applications a ON a.entity_id=e.id
+      FROM entities e JOIN scoped a ON a.entity_id=e.id
       LEFT JOIN proposals p ON p.id=a.proposal_id
-      ORDER BY a.created_at DESC,a.rowid DESC`).all<{ id: string; name: string; proposal_name: string | null; status: string; follow_stage: number | null; realized: number }>(),
+      ORDER BY a.created_at DESC,a.source_rowid DESC`).all<{ id: string; name: string; proposal_name: string | null; status: string; follow_stage: number | null; realized: number }>(),
   ]);
   const progressStages = [
     { key: "draft", label: "Draf" },

@@ -24,6 +24,14 @@ function proposalInput(body: Record<string, unknown> | null) {
   if (status === "scheduled" && (!startsOn || !endsOn || !validDate(startsOn) || !validDate(endsOn) || startsOn > endsOn)) return null;
   return { name, description, status: status as string, startsOn, endsOn };
 }
+function entityInput(body: Record<string, unknown> | null) {
+  const name = safeText(body?.name, 180);
+  const type = safeText(body?.type, 30) || "perusahaan";
+  const year = body?.target_year === "" || body?.target_year == null ? null : Number(body.target_year);
+  if (!name || !["perusahaan", "instansi", "individu"].includes(type) ||
+    (year !== null && (!Number.isInteger(year) || year < 2020 || year > 2100))) return null;
+  return { name, type, address: safeText(body?.address), pic_phone: safeText(body?.pic_phone, 30), target_year: year };
+}
 
 export function registerCatalog(app: WorkerApp) {
 app.get("/api/proposals", async (c) => {
@@ -53,6 +61,30 @@ app.patch("/api/proposals/:id", async (c) => {
   await c.env.DB.prepare("UPDATE proposals SET name=?,description=?,status=?,starts_on=?,ends_on=?,updated_at=? WHERE id=?")
     .bind(data.name, data.description, data.status, data.startsOn, data.endsOn, iso(), c.req.param("id"))
     .run();
+  return c.json({ ok: true });
+});
+app.delete("/api/proposals/:id", async (c) => {
+  if (!admin(c.get("user"))) return c.json({ error: "Terlarang" }, 403);
+  const id = c.req.param("id");
+  const proposal = await c.env.DB.prepare("SELECT thumbnail_key,background_key FROM proposals WHERE id=?")
+    .bind(id).first<{ thumbnail_key: string | null; background_key: string | null }>();
+  if (!proposal) return c.json({ error: "Proposal tidak ditemukan" }, 404);
+  let deleted = false;
+  try {
+    const result = await c.env.DB.prepare(`DELETE FROM proposals WHERE id=? AND thumbnail_key IS ? AND background_key IS ?
+      AND NOT EXISTS (SELECT 1 FROM applications WHERE proposal_id=?)`)
+      .bind(id, proposal.thumbnail_key, proposal.background_key, id).run();
+    deleted = !!result.meta.changes;
+  } catch (error) {
+    if (!(error instanceof Error) || !/FOREIGN KEY constraint failed/i.test(error.message)) throw error;
+    return c.json({ error: "Proposal sudah dipakai pengajuan dan tidak dapat dihapus" }, 409);
+  }
+  if (!deleted) return c.json({ error: "Proposal dipakai pengajuan atau datanya berubah; muat ulang" }, 409);
+  for (const key of [proposal.thumbnail_key, proposal.background_key]) {
+    if (!key) continue;
+    try { await c.env.UPLOADS.delete(key); }
+    catch { console.error(JSON.stringify({ event: "proposal_image_cleanup_failed", proposal_id: id })); }
+  }
   return c.json({ ok: true });
 });
 app.post("/api/proposals/:id/images/:kind", async (c) => {
@@ -107,22 +139,40 @@ app.get("/api/entities", async (c) =>
 );
 app.post("/api/entities", async (c) => {
   if (!admin(c.get("user"))) return c.json({ error: "Terlarang" }, 403);
-  const b = await readJson(c.req.raw),
-    name = safeText(b?.name, 180);
-  if (!name) return c.json({ error: "Nama wajib" }, 400);
+  const input = entityInput(await readJson(c.req.raw));
+  if (!input) return c.json({ error: "Data entitas tidak valid" }, 400);
   const id = crypto.randomUUID();
   await c.env.DB.prepare(
     "INSERT INTO entities (id,name,type,address,pic_phone,target_year) VALUES (?,?,?,?,?,?)",
   )
-    .bind(
-      id,
-      name,
-      safeText(b?.type, 30) || "perusahaan",
-      safeText(b?.address),
-      safeText(b?.pic_phone, 30),
-      Number.isInteger(Number(b?.target_year)) ? Number(b?.target_year) : null,
-    )
+    .bind(id, input.name, input.type, input.address, input.pic_phone, input.target_year)
     .run();
   return c.json({ id }, 201);
+});
+app.patch("/api/entities/:id", async (c) => {
+  if (!admin(c.get("user"))) return c.json({ error: "Terlarang" }, 403);
+  const input = entityInput(await readJson(c.req.raw));
+  if (!input) return c.json({ error: "Data entitas tidak valid" }, 400);
+  const result = await c.env.DB.prepare("UPDATE entities SET name=?,type=?,address=?,pic_phone=?,target_year=? WHERE id=?")
+    .bind(input.name, input.type, input.address, input.pic_phone, input.target_year, c.req.param("id")).run();
+  return result.meta.changes ? c.json({ ok: true }) : c.json({ error: "Entitas tidak ditemukan" }, 404);
+});
+app.delete("/api/entities/:id", async (c) => {
+  if (!admin(c.get("user"))) return c.json({ error: "Terlarang" }, 403);
+  const id = c.req.param("id");
+  try {
+    const result = await c.env.DB.prepare(`DELETE FROM entities WHERE id=?
+      AND NOT EXISTS (SELECT 1 FROM applications WHERE entity_id=?)
+      AND NOT EXISTS (SELECT 1 FROM users WHERE profile_entity_id=?)`)
+      .bind(id, id, id).run();
+    if (result.meta.changes) return c.json({ ok: true });
+  } catch (error) {
+    if (!(error instanceof Error) || !/FOREIGN KEY constraint failed/i.test(error.message)) throw error;
+    return c.json({ error: "Entitas sudah dipakai pengguna atau pengajuan dan tidak dapat dihapus" }, 409);
+  }
+  const exists = await c.env.DB.prepare("SELECT id FROM entities WHERE id=?").bind(id).first();
+  return exists
+    ? c.json({ error: "Entitas sudah dipakai pengguna atau pengajuan dan tidak dapat dihapus" }, 409)
+    : c.json({ error: "Entitas tidak ditemukan" }, 404);
 });
 }

@@ -196,7 +196,7 @@
   <section class="card !p-0 overflow-hidden">
     <div class="bg-gradient-to-br from-brand-50 via-brand-100 to-brand-200 text-brand-950 p-6 sm:p-8">
       <div class="flex flex-wrap items-start justify-between gap-3">
-        <div class="min-w-0 break-words"><p class="text-xs uppercase tracking-[.18em] font-bold text-brand-800">Detail pengajuan</p><h2 class="font-bold text-2xl sm:text-3xl mt-2">{selected.proposal_name || "Proposal lama"}</h2><div class="mt-2 text-brand-800"><p>Nama entitas: {#if entities.some((entity) => entity.id === selected.entity_id)}<button type="button" class="underline underline-offset-2" onclick={() => showEntity(selected.entity_id)}>{selected.entity_name}</button>{:else}{selected.entity_name}{/if}</p><p>Pengaju Proposal: {selected.owner_name || "—"}</p></div></div>
+        <div class="min-w-0 break-words"><p class="text-xs uppercase tracking-[.18em] font-bold text-brand-800">Detail pengajuan</p><h2 class="font-bold text-2xl sm:text-3xl mt-2">{selected.proposal_name || "Proposal lama"}</h2><div class="mt-2 text-brand-800"><p>Nama instansi: {#if entities.some((entity) => entity.id === selected.entity_id)}<button type="button" class="underline underline-offset-2" onclick={() => showEntity(selected.entity_id)}>{selected.entity_name}</button>{:else}{selected.entity_name}{/if}</p><p>Pengaju Proposal: {selected.owner_name || "—"}</p></div></div>
         <span class="rounded-full px-3 py-1 text-sm font-semibold bg-white/90 text-brand-950">{currentStatus(selected)}</span>
       </div>
     </div>
@@ -348,7 +348,7 @@
     <div class="space-y-3 px-5 py-5 sm:px-6">
       <h3 class="font-semibold text-sm">Cari dan filter</h3>
       <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <label class="field">Nama entitas<input type="search" placeholder="Cari nama" bind:value={searchName} oninput={() => page = 1} /></label>
+        <label class="field">Nama instansi<input type="search" placeholder="Cari nama" bind:value={searchName} oninput={() => page = 1} /></label>
         <label class="field">Status<select bind:value={statusFilter} onchange={() => page = 1}>
           <option value="">Semua status</option>
           {#each statusOptions as label}<option value={label}>{label}</option>{/each}
@@ -363,7 +363,7 @@
     <div class="table-scroll border-t border-brand-100 px-5 sm:px-6">
       <table class="data-table">
         <thead><tr>
-          <th scope="col">Nama entitas</th>
+          <th scope="col">Nama instansi</th>
           <th scope="col">Proposal</th>
           <th scope="col">Pengaju</th>
           <th scope="col">Status</th>
@@ -375,7 +375,7 @@
         <tbody>
           {#each visibleApplications as proposal}
             <tr>
-              <td class="font-semibold"><button type="button" class="table-action tap text-left" onclick={() => showEntity(proposal.entity_id)} aria-label={`Lihat detail entitas ${proposal.entity_name}`}>{proposal.entity_name}</button></td>
+              <td class="font-semibold"><button type="button" class="table-action tap text-left" onclick={() => showEntity(proposal.entity_id)} aria-label={`Lihat detail instansi ${proposal.entity_name}`}>{proposal.entity_name}</button></td>
               <td>{proposal.proposal_name || "Proposal lama"}</td>
               <td>{proposal.owner_name || "—"}</td>
               <td><span class="inline-flex max-w-52 rounded-full border px-3 py-1 text-xs font-semibold leading-snug {statusBadgeClass(proposal)}">{statusBadgeText(proposal)}</span></td>
@@ -410,8 +410,8 @@
         <p class="text-xs muted">Klik kolom untuk melihat proposal terbaru, lalu pilih satu hasil.</p>
         {#if !availableProposals.length}<p class="muted text-sm">Belum ada proposal aktif. Admin utama perlu membuka proposal terlebih dahulu.</p>{/if}
       {:else if createStep === 2}
-        <h3 class="font-semibold">Pilih entitas dan pengaju</h3>
-        <SearchSelect label="Entitas" placeholder="Cari dan pilih entitas" items={entities} bind:value={proposalEntity} />
+        <h3 class="font-semibold">Pilih instansi dan pengaju</h3>
+        <SearchSelect label="Instansi" placeholder="Cari dan pilih instansi" items={entities} bind:value={proposalEntity} />
         <SearchSelect label="Nama pengaju" placeholder="Cari dan pilih pengguna" items={availableUsers} bind:value={proposalOwner} />
         {#if !availableUsers.length}<p class="text-sm muted">Belum ada pengguna aktif. Tambahkan pengguna sebelum membuat pengajuan.</p>{/if}
       {:else}
