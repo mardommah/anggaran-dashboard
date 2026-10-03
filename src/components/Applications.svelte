@@ -30,6 +30,7 @@
   export let upload: (event: Event, kind?: string) => Promise<void>;
   export let deleteAttachment: (id: string) => Promise<void>;
   export let deleteApplication: (id: string) => Promise<boolean>;
+  export let fetchApplication: (id: string) => Promise<Application>;
   export let action: (path: string, data?: unknown, method?: string) => Promise<void>;
   let createDialog: HTMLDialogElement;
   let deleteDialog: HTMLDialogElement;
@@ -175,7 +176,36 @@
           proposal.realized_amount_idr,
         ]),
       ];
-      await writeXlsxFile(rows, { sheet: "Pengajuan", columns: [{ width: 32 }, { width: 32 }, { width: 28 }, { width: 36 }, { width: 10 }, { width: 22 }, { width: 20 }] }).toFile("daftar-pengajuan.xlsx");
+      const details: Application[] = [];
+      for (let index = 0; index < filteredApplications.length; index += 5) {
+        details.push(...await Promise.all(filteredApplications.slice(index, index + 5).map((item) => fetchApplication(item.id))));
+      }
+      const detailRows = [
+        ["Nama instansi", "Proposal", "Pengaju", "Status terkini", "Tanggal dibuat", "Tanggal proposal", "Revisi", "Jumlah bukti", "Tanggal diajukan", "Keputusan", "Tanggal keputusan", "Catatan keputusan", ...[1, 2, 3].flatMap((stage) => [`Follow up ${stage} mulai`, `Follow up ${stage} batas`, `Follow up ${stage} status`, `Follow up ${stage} catatan`, `Follow up ${stage} hasil penilaian`]), "Jenis realisasi", "Uraian realisasi", "Tanggal permintaan realisasi", "Nilai diminta (Rp)", "Status permintaan realisasi", "Catatan penilaian realisasi", "Tanggal realisasi", "Nilai terealisasi (Rp)"],
+        ...details.map((item) => {
+          const submitted = item.events?.find((event) => event.kind === "submitted");
+          const decision = item.events?.filter((event) => ["approved", "rejected", "revision_requested"].includes(event.kind)).at(-1);
+          return [
+            item.entity_name, item.proposal_name || "Proposal lama", item.owner_name || "", currentStatus(item),
+            item.created_at ? dateTime(item.created_at) : "", item.proposal_received_at ? receivedAt(item.proposal_received_at) : "",
+            item.revision_no, item.attachments?.length || 0, submitted ? dateTime(submitted.created_at) : "",
+            decision?.kind === "approved" ? "Disetujui" : decision?.kind === "rejected" ? "Ditolak" : decision?.kind === "revision_requested" ? "Perlu revisi" : "",
+            decision ? dateTime(decision.created_at) : "", decision?.note || "",
+            ...[1, 2, 3].flatMap((stage) => {
+              const follow = item.followUps?.find((entry) => entry.stage === stage);
+              return [follow?.occurred_at ? dateOnly(follow.occurred_at) : "", follow?.due_on ? dateOnly(follow.due_on) : "", follow?.status || "", follow?.note || "", follow?.review_note || ""];
+            }),
+            item.realizationRequest?.kind === "money" ? "Uang" : item.realizationRequest?.kind === "service" ? "Jasa" : item.realizationRequest?.kind === "goods" ? "Barang" : "",
+            item.realizationRequest?.description || "", item.realizationRequest?.occurred_at ? dateOnly(item.realizationRequest.occurred_at) : "",
+            item.realizationRequest?.amount_idr ?? "", item.realizationRequest?.status || "", item.realizationRequest?.review_note || "",
+            item.realizations?.[0]?.occurred_at ? dateOnly(item.realizations[0].occurred_at) : "", item.realized_amount_idr ?? "",
+          ];
+        }),
+      ];
+      await writeXlsxFile([
+        { data: rows, sheet: "Ringkasan", columns: [{ width: 32 }, { width: 32 }, { width: 28 }, { width: 36 }, { width: 10 }, { width: 22 }, { width: 20 }] },
+        { data: detailRows, sheet: "Detail Pengajuan", columns: detailRows[0].map((heading) => ({ width: heading.includes("catatan") || heading.includes("Uraian") ? 42 : 24 })) },
+      ]).toFile("daftar-pengajuan.xlsx");
     } catch {
       exportError = "Gagal mengekspor pengajuan. Coba lagi.";
     } finally {

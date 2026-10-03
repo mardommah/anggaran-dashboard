@@ -483,6 +483,7 @@
             {selected} {applications} {entities} {proposals} {users} isAdmin={me.role === "admin"} {busy} {error} {openCreate}
             opened={() => openCreate = false}
             {close} {open} {createApplication} {upload} {deleteAttachment} {deleteApplication} {action}
+            fetchApplication={(id) => api(`/applications/${id}`) as Promise<Application>}
             bind:proposalEntity bind:proposalId bind:proposalOwner bind:proposalDate
             bind:followDate bind:followNote bind:amount bind:realizationDate
           />{/if}
