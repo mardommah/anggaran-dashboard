@@ -7,6 +7,7 @@ app.get("/api/dashboard", async (c) => {
     `SELECT
     (SELECT COALESCE(SUM(amount_idr),0) FROM realizations) AS total_idr,
     (SELECT COUNT(DISTINCT entity_id) FROM applications WHERE proposal_received_at IS NOT NULL) AS proposals,
+    (SELECT COUNT(*) FROM applications) AS applications,
     (SELECT COUNT(*) FROM entities WHERE id NOT IN (SELECT entity_id FROM applications WHERE proposal_received_at IS NOT NULL)) AS pending,
     (SELECT COUNT(DISTINCT a.entity_id) FROM applications a JOIN realizations r ON r.application_id=a.id WHERE r.amount_idr>0) AS donors`,
   ).first();
@@ -15,7 +16,7 @@ app.get("/api/dashboard", async (c) => {
       "SELECT stage,COUNT(DISTINCT a.entity_id) AS count FROM follow_ups f JOIN applications a ON a.id=f.application_id GROUP BY stage",
     ).all()
   ).results;
-  const [donors, proposals, pending, followUpLists, currentApplications] = await Promise.all([
+  const [donors, proposals, pending, followUpLists, applications] = await Promise.all([
     c.env.DB.prepare(
       "SELECT e.id,e.name,SUM(r.amount_idr) AS amount_idr FROM entities e JOIN applications a ON a.entity_id=e.id JOIN realizations r ON r.application_id=a.id GROUP BY e.id,e.name HAVING SUM(r.amount_idr)>0 ORDER BY amount_idr DESC",
     ).all(),
@@ -28,15 +29,12 @@ app.get("/api/dashboard", async (c) => {
     c.env.DB.prepare(
       "SELECT DISTINCT f.stage,e.id,e.name FROM follow_ups f JOIN applications a ON a.id=f.application_id JOIN entities e ON e.id=a.entity_id ORDER BY f.stage,e.name",
     ).all(),
-    c.env.DB.prepare(`SELECT e.id,e.name,a.status,
+    c.env.DB.prepare(`SELECT a.id,e.name,p.name AS proposal_name,a.status,
       (SELECT MAX(stage) FROM follow_ups WHERE application_id=a.id) AS follow_stage,
       EXISTS(SELECT 1 FROM realizations WHERE application_id=a.id) AS realized
       FROM entities e JOIN applications a ON a.entity_id=e.id
-      WHERE a.proposal_received_at IS NOT NULL AND a.rowid=(
-        SELECT latest.rowid FROM applications latest
-        WHERE latest.entity_id=e.id AND latest.proposal_received_at IS NOT NULL
-        ORDER BY latest.created_at DESC,latest.rowid DESC LIMIT 1
-      ) ORDER BY e.name`).all<{ id: string; name: string; status: string; follow_stage: number | null; realized: number }>(),
+      LEFT JOIN proposals p ON p.id=a.proposal_id
+      ORDER BY a.created_at DESC,a.rowid DESC`).all<{ id: string; name: string; proposal_name: string | null; status: string; follow_stage: number | null; realized: number }>(),
   ]);
   const progressStages = [
     { key: "draft", label: "Draf" },
@@ -50,11 +48,11 @@ app.get("/api/dashboard", async (c) => {
     { key: "rejected", label: "Ditolak" },
   ];
   const progressLists = Object.fromEntries(progressStages.map(({ key }) => [key, [] as Array<{ id: string; name: string }>]));
-  for (const row of currentApplications.results) {
+  for (const row of applications.results) {
     const key = row.status === "approved" && row.realized ? "realized"
       : row.status === "submitted" && row.follow_stage ? `follow_up_${row.follow_stage}`
       : row.status;
-    progressLists[key]?.push({ id: row.id, name: row.name });
+    progressLists[key]?.push({ id: row.id, name: row.proposal_name ? `${row.name} · ${row.proposal_name}` : row.name });
   }
   const progress = progressStages.map(({ key, label }) => ({ key, label, count: progressLists[key].length }));
   return c.json({

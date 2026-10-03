@@ -8,7 +8,7 @@
     total ? Math.round((count / total) * 100) : 0;
   $: entityTotal = dashboard.proposals + dashboard.pending;
   $: participation = percent(dashboard.proposals, entityTotal);
-  $: topDonors = dashboard.lists.donors.slice(0, 8);
+  $: topDonors = dashboard.lists.donors.slice(0, 5);
   $: largestDonation = Math.max(0, ...topDonors.map((item) => item.amount_idr));
   $: stages = dashboard.progress;
   $: groups = [
@@ -17,7 +17,7 @@
     { title: "Belum masuk", description: "Entitas tanpa pengajuan", items: dashboard.lists.pending, count: dashboard.pending },
     ...dashboard.progress.filter((stage) => stage.count > 0).map((stage) => ({
       title: stage.label,
-      description: "Posisi proses terakhir",
+      description: "Posisi tiap pengajuan",
       items: dashboard.lists.progress[stage.key] || [],
       count: stage.count,
     })),
@@ -54,6 +54,7 @@
   </section>
 
   <section aria-label="Visualisasi capaian" class="grid gap-4 xl:grid-cols-2">
+    <div class="grid gap-4 xl:grid-rows-[auto_1fr]">
     <article class="card !p-5 sm:!p-6">
       <p class="text-xs font-bold uppercase tracking-widest text-brand-700">Partisipasi entitas</p>
       <h2 class="mt-1 text-lg font-bold text-brand-950">Pengajuan proposal</h2>
@@ -71,37 +72,37 @@
         </div>
       </div>
     </article>
+    <article class="card !p-5 sm:!p-6" aria-labelledby="donors-heading">
+        <div class="flex flex-wrap items-end justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-widest text-brand-700">Realisasi anggaran</p><h2 id="donors-heading" class="mt-1 text-lg font-bold text-brand-950">Penyumbang terbesar</h2></div><strong class="text-xl tabular-nums text-brand-950">{money(dashboard.total_idr)}</strong></div>
+        {#if topDonors.length}
+          <div class="mt-7 space-y-5">
+            {#each topDonors as donor}
+              <div>
+                <div class="mb-2 flex flex-wrap justify-between gap-x-4 text-sm"><span class="font-semibold text-brand-950">{donor.name}</span><strong class="tabular-nums text-brand-700">{money(donor.amount_idr)}</strong></div>
+                <div class="h-5 overflow-hidden rounded bg-brand-100" role="img" aria-label={`${donor.name}: ${money(donor.amount_idr)}`}><div class="h-full rounded bg-accent" style={`width:${largestDonation ? (donor.amount_idr / largestDonation) * 100 : 0}%`}></div></div>
+              </div>
+            {/each}
+          </div>
+        {:else}
+          <p class="py-10 text-center text-sm muted">Belum ada realisasi.</p>
+        {/if}
+    </article>
+    </div>
 
     <article class="card !p-5 sm:!p-6" aria-labelledby="progress-heading">
       <p class="text-xs font-bold uppercase tracking-widest text-brand-700">Alur pengajuan</p>
       <h2 id="progress-heading" class="mt-1 text-lg font-bold text-brand-950">Capaian per tahap</h2>
-      <p class="mt-1 text-sm muted">Posisi terakhir dari {dashboard.proposals} entitas pengaju. Setiap entitas dihitung sekali.</p>
+      <p class="mt-1 text-sm muted">Posisi {dashboard.applications} pengajuan. Setiap pengajuan dihitung sekali.</p>
       <div class="mt-7 space-y-5">
         {#each stages as step}
-          {@const rate = percent(step.count, dashboard.proposals)}
+          {@const rate = percent(step.count, dashboard.applications)}
           <div>
-            <div class="mb-2 flex items-baseline justify-between gap-2"><span class="text-sm font-semibold">{step.label}</span><span class="text-sm font-bold tabular-nums text-brand-700">{step.count} entitas · {dashboard.proposals ? `${rate}%` : "—"}</span></div>
-            <div class="h-5 overflow-hidden rounded bg-brand-100" role="img" aria-label={`${step.label}: ${step.count} entitas dari ${dashboard.proposals} pengaju`}><div class="h-full rounded bg-brand-700" style={`width:${Math.min(rate, 100)}%`}></div></div>
+            <div class="mb-2 flex items-baseline justify-between gap-2"><span class="text-sm font-semibold">{step.label}</span><span class="text-sm font-bold tabular-nums text-brand-700">{step.count} pengajuan · {dashboard.applications ? `${rate}%` : "—"}</span></div>
+            <div class="h-5 overflow-hidden rounded bg-brand-100" role="img" aria-label={`${step.label}: ${step.count} pengajuan dari ${dashboard.applications}`}><div class="h-full rounded bg-brand-700" style={`width:${Math.min(rate, 100)}%`}></div></div>
           </div>
         {/each}
       </div>
     </article>
-  </section>
-
-  <section class="card !p-5 sm:!p-6" aria-labelledby="donors-heading">
-    <div class="flex flex-wrap items-end justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-widest text-brand-700">Realisasi anggaran</p><h2 id="donors-heading" class="mt-1 text-lg font-bold text-brand-950">Penyumbang terbesar</h2><p class="mt-1 text-sm muted">Hingga 8 entitas, diurutkan menurut nilai realisasi.</p></div><strong class="text-xl tabular-nums text-brand-950">{money(dashboard.total_idr)}</strong></div>
-    {#if topDonors.length}
-      <div class="mt-7 space-y-5">
-        {#each topDonors as donor}
-          <div>
-            <div class="mb-2 flex flex-wrap justify-between gap-x-4 text-sm"><span class="font-semibold text-brand-950">{donor.name}</span><strong class="tabular-nums text-brand-700">{money(donor.amount_idr)}</strong></div>
-            <div class="h-5 overflow-hidden rounded bg-brand-100" role="img" aria-label={`${donor.name}: ${money(donor.amount_idr)}`}><div class="h-full rounded bg-accent" style={`width:${largestDonation ? (donor.amount_idr / largestDonation) * 100 : 0}%`}></div></div>
-          </div>
-        {/each}
-      </div>
-    {:else}
-      <p class="py-10 text-center text-sm muted">Belum ada realisasi.</p>
-    {/if}
   </section>
 
   <section aria-label="Rincian dashboard" class="grid gap-4 lg:grid-cols-2">

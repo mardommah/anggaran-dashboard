@@ -1,9 +1,9 @@
-.PHONY: help install dev check test deploy-dry-run deploy admin-init admin-password admin-email db-local db-remote
+.PHONY: help install dev check test deploy-dry-run deploy deploy-all admin-init admin-password admin-email db-local db-remote
 export XDG_CONFIG_HOME := $(CURDIR)/.local-config
 export WRANGLER_SEND_METRICS := false
 
 help:
-	@printf '%s\n' 'install          Pasang dependensi' 'db-local         Terapkan migrasi D1 lokal' 'db-remote        Terapkan migrasi D1 produksi' 'dev              Jalankan Vite dan Worker lokal' 'admin-init       Buat admin awal, kata sandi interaktif' 'admin-password   Ganti kata sandi admin secara interaktif' 'admin-email      Ganti email admin secara interaktif' 'check            Pemeriksaan tipe dan build' 'test             Jalankan unit dan API tests' 'deploy-dry-run   Periksa paket Worker' 'deploy           Deploy ke Cloudflare'
+	@printf '%s\n' 'install          Pasang dependensi' 'db-local         Terapkan migrasi D1 lokal' 'db-remote        Terapkan migrasi D1 produksi' 'dev              Jalankan Vite dan Worker lokal' 'admin-init       Buat admin awal, kata sandi interaktif' 'admin-password   Ganti kata sandi admin secara interaktif' 'admin-email      Ganti email admin secara interaktif' 'check            Pemeriksaan tipe dan build' 'test             Jalankan unit dan API tests' 'deploy-dry-run   Periksa paket Worker' 'deploy           Deploy Worker ke Cloudflare' 'deploy-all       Deploy Worker lalu Pages ke production'
 
 install:
 	@test -f package.json || { echo 'package.json belum ada; buat scaffold aplikasi sesuai docs/ARSITEKTUR.md'; exit 1; }
@@ -46,3 +46,6 @@ deploy:
 	@test "$(CLOUDFLARE_ENV)" = production || { echo 'Hanya CLOUDFLARE_ENV=production tersedia; staging belum dikonfigurasi'; exit 1; }
 	bun run build
 	./node_modules/.bin/wrangler deploy
+
+deploy-all: deploy
+	./node_modules/.bin/wrangler pages deploy ../dist --cwd pages --branch main

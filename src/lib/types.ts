@@ -1,6 +1,7 @@
 export type DashboardData = {
   total_idr: number;
   proposals: number;
+  applications: number;
   pending: number;
   donors: number;
   followUps: Array<{ stage: number; count: number }>;

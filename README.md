@@ -23,7 +23,7 @@ Jangan beri awalan `VITE_` pada kredensial: variabel berawalan itu dapat masuk k
 
 ## Cloudflare
 
-Alamat Pages: <https://my-proposal-dob.pages.dev>. Cloudflare menambahkan akhiran `-dob` saat proyek `my-proposal` dibuat; alamat `my-proposal.pages.dev` tidak tersedia. Pages menyajikan frontend dan meneruskan `/api/*` lewat service binding ke Worker `anggaran-dashboard`, yang mengakses D1, R2, dan Images. Deploy ulang Pages dengan `bun run deploy:pages`; deploy API dengan `make deploy CLOUDFLARE_ENV=production`. Ikuti [panduan production](docs/PRODUCTION.md) untuk menyiapkan ulang resource dan admin pada akun atau lingkungan lain.
+Alamat Pages: <https://my-proposal-dob.pages.dev>. Cloudflare menambahkan akhiran `-dob` saat proyek `my-proposal` dibuat; alamat `my-proposal.pages.dev` tidak tersedia. Pages menyajikan frontend dan meneruskan `/api/*` lewat service binding ke Worker `anggaran-dashboard`, yang mengakses D1, R2, dan Images. Deploy Worker dan Pages sekaligus dengan `make deploy-all CLOUDFLARE_ENV=production`. Deploy ulang Pages saja dengan `bun run deploy:pages`; deploy API saja dengan `make deploy CLOUDFLARE_ENV=production`. Migrasi D1 tetap dijalankan terpisah dengan `make db-remote CLOUDFLARE_ENV=production` saat ada migrasi baru. Ikuti [panduan production](docs/PRODUCTION.md) untuk menyiapkan ulang resource dan admin pada akun atau lingkungan lain.
 
 ## Dokumen
 
@@ -35,3 +35,6 @@ Alamat Pages: <https://my-proposal-dob.pages.dev>. Cloudflare menambahkan akhira
 ## Batas MVP
 
 Rancangan bisnis masih perlu kepastian apakah pengajuan anggaran internal dan proposal sumbangan merupakan alur yang sama. Implementasi memakai satu record pengajuan. Dukungan HEIC/HEIF bergantung pada kemampuan decoding browser/perangkat; aplikasi menampilkan kesalahan bila konversi gagal. Uji pada Safari iOS nyata diperlukan sebelum produksi.
+
+# deploy production
+make deploy-all CLOUDFLARE_ENV=production

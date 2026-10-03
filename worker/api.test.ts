@@ -58,6 +58,9 @@ test('admin merevisi tanggal penerimaan dan menghapus pengajuan beserta bukti', 
   expect((await call('/api/applications','POST',{entity_id:entity,owner_user_id:'tidak-ada'},admin)).status).toBe(400);
   const owned=(await call('/api/applications','POST',{entity_id:entity,owner_user_id:owner},admin));
   expect(owned.status).toBe(201);
+  const draftDashboard=(await call('/api/dashboard','GET',undefined,admin)).result!;
+  expect(draftDashboard.applications).toBe(1);
+  expect(draftDashboard.progress.find((item:{key:string})=>item.key==='draft').count).toBe(1);
   expect((await call('/api/applications/'+owned.result!.id,'GET',undefined,admin)).result!.owner_name).toBe('PT Contoh');
   expect((await call('/api/applications/'+owned.result!.id,'DELETE',undefined,admin)).status).toBe(200);
   const id=(await call('/api/applications','POST',{entity_id:entity,proposal_received_at:'2026-10-02'},admin)).result!.id;
@@ -151,7 +154,7 @@ test('alur lengkap: admin, akses, revisi, bukti, realisasi, dashboard', async ()
   expect(dashboard.proposals).toBe(1);
   expect(dashboard.donors).toBe(1);
   expect(dashboard.followUps[0].count).toBe(1);
-  expect(dashboard.progress.reduce((total:number,item:{count:number})=>total+item.count,0)).toBe(dashboard.proposals);
+  expect(dashboard.progress.reduce((total:number,item:{count:number})=>total+item.count,0)).toBe(dashboard.applications);
   expect(dashboard.progress.find((item:{key:string})=>item.key==='follow_up_1').count).toBe(0);
   expect(dashboard.lists.donors[0].name).toBe('PT Contoh');
   expect(dashboard.lists.proposals[0].name).toBe('PT Contoh');
@@ -159,8 +162,10 @@ test('alur lengkap: admin, akses, revisi, bukti, realisasi, dashboard', async ()
   expect((await call('/api/applications','POST',{entity_id:entity,proposal_received_at:'2026-10-06'},admin)).status).toBe(201);
   const latest=(await call('/api/dashboard','GET',undefined,admin)).result!;
   expect(latest.proposals).toBe(1);
+  expect(latest.applications).toBe(2);
   expect(latest.progress.find((item:{key:string})=>item.key==='draft').count).toBe(1);
-  expect(latest.progress.find((item:{key:string})=>item.key==='realized').count).toBe(0);
+  expect(latest.progress.find((item:{key:string})=>item.key==='realized').count).toBe(1);
+  expect(latest.progress.reduce((total:number,item:{count:number})=>total+item.count,0)).toBe(2);
   expect(sqlite.query('SELECT COUNT(*) AS n FROM decisions').get() as {n:number}).toEqual({n:2});
   expect((await call('/api/applications/'+id,'DELETE',undefined,admin)).status).toBe(200);
   expect((await call('/api/applications/'+id,'GET',undefined,admin)).status).toBe(404);
@@ -307,6 +312,7 @@ test('bukti follow up ditolak berlanjut sampai tahap 3 lalu pengajuan gagal', as
   expect(detail.followUps[0]).toMatchObject({occurred_at:'2026-10-02',due_on:nextDay()});
   const nextStageList=(await call('/api/applications','GET',undefined,admin)).result as Array<{id:string;current_follow_stage:number;current_follow_status:string}>;
   expect(nextStageList.find((item)=>item.id===id)).toMatchObject({current_follow_stage:2,current_follow_status:'pending'});
+  expect((await call('/api/dashboard','GET',undefined,admin)).result!.progress.find((item:{key:string})=>item.key==='follow_up_2').count).toBe(1);
   expect((await call(path+'/follow-ups/2','PATCH',{due_on:'2000-01-01'},admin)).status).toBe(400);
   expect((await call(path+'/follow-ups/2','PATCH',{occurred_at:nextDay(),due_on:'2026-10-02'},admin)).status).toBe(400);
   expect((await call(path+'/follow-ups/2','PATCH',{occurred_at:nextDay(),due_on:nextDay()},admin)).status).toBe(200);
@@ -315,6 +321,7 @@ test('bukti follow up ditolak berlanjut sampai tahap 3 lalu pengajuan gagal', as
   expect((await call(path+'/attachments/'+secondProof,'DELETE',undefined,admin)).status).toBe(200);
   expect((await call(path+'/attachments','POST',proof,admin,{'x-attachment-purpose':'follow_up_2'})).status).toBe(201);
   expect((await call(path+'/follow-ups/2/review','POST',{decision:'rejected',note:'Masih kurang',next_due_on:nextDay()},admin)).status).toBe(200);
+  expect((await call('/api/dashboard','GET',undefined,admin)).result!.progress.find((item:{key:string})=>item.key==='follow_up_3').count).toBe(1);
   const thirdProof=(await call(path+'/attachments','POST',proof,admin,{'x-attachment-purpose':'follow_up_3'})).result!.id;
   expect((await call(path+'/attachments/'+thirdProof,'DELETE',undefined,admin)).status).toBe(200);
   expect((await call(path+'/attachments','POST',proof,admin,{'x-attachment-purpose':'follow_up_3'})).status).toBe(201);
@@ -323,6 +330,7 @@ test('bukti follow up ditolak berlanjut sampai tahap 3 lalu pengajuan gagal', as
   expect(detail.status).toBe('rejected');
   expect(detail.followUps[2].status).toBe('rejected');
   expect(detail.events.at(-1).kind).toBe('rejected');
+  expect((await call('/api/dashboard','GET',undefined,admin)).result!.progress.find((item:{key:string})=>item.key==='rejected').count).toBe(1);
   const retry=(await call('/api/applications','POST',{entity_id:entity,proposal_id:proposal,proposal_received_at:'2026-10-02'},admin));
   expect(retry.status).toBe(201);
   const retryPath='/api/applications/'+retry.result!.id;
@@ -334,6 +342,11 @@ test('bukti follow up ditolak berlanjut sampai tahap 3 lalu pengajuan gagal', as
   expect((await call(retryPath+'/attachments','POST',proof,admin,{'x-attachment-purpose':'follow_up_2'})).status).toBe(201);
   expect((await call(retryPath+'/follow-ups/2/review','POST',{decision:'approved'},admin)).status).toBe(200);
   expect((await call(retryPath+'/decision','POST',{decision:'approved',reason:''},admin)).status).toBe(200);
+  const progress=(await call('/api/dashboard','GET',undefined,admin)).result!;
+  expect(progress.applications).toBe(2);
+  expect(progress.progress.find((item:{key:string})=>item.key==='rejected').count).toBe(1);
+  expect(progress.progress.find((item:{key:string})=>item.key==='approved').count).toBe(1);
+  expect(progress.progress.reduce((total:number,item:{count:number})=>total+item.count,0)).toBe(2);
 });
 
 test('profil pengguna membatasi instansi pengajuan dan menyimpan perubahan', async () => {
@@ -502,6 +515,7 @@ test('dashboard kosong, penolakan final, dan ganti kata sandi mencabut sesi', as
   await call('/api/applications/'+id+'/attachments','POST',file,admin);
   await call('/api/applications/'+id+'/submit','POST',undefined,admin);
   expect((await call('/api/applications/'+id+'/decision','POST',{decision:'rejected',reason:'Tidak sesuai'},admin)).status).toBe(200);
+  expect((await call('/api/dashboard','GET',undefined,admin)).result!.progress.find((item:{key:string})=>item.key==='rejected').count).toBe(1);
   expect((await call('/api/applications/'+id+'/resubmit','POST',undefined,admin)).status).toBe(409);
   expect((await call('/api/change-password','POST',{current:'salah',password:'Newpass1!'},admin)).status).toBe(403);
   expect((await call('/api/change-password','POST',{current:'Abcdef1!',password:'Newpass1!'},admin)).status).toBe(200);
